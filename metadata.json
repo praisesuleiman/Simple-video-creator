@@ -1,0 +1,6 @@
+{
+  "name": "SlideReel Studio",
+  "description": "Offline single-page presentation video editor with drag-and-drop timeline, pan/zoom animations, fade transitions, slide titles, local IndexedDB storage, and browser video export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

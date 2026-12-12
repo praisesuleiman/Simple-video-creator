@@ -1,0 +1,601 @@
+import { RotateCcw, Type, Volume2, VolumeX } from 'lucide-react';
+import { ANIMATION_OPTIONS } from '../types/editor';
+import type {
+  AudioClip,
+  MediaAsset,
+  ProjectState,
+  TitlePosition,
+  VideoClip,
+} from '../types/editor';
+
+interface InspectorPanelProps {
+  project: ProjectState;
+  assets: MediaAsset[];
+  selectedClipId: string | null;
+  selectedTrackType: 'video' | 'audio' | null;
+  onUpdateProjectBg: (color: string) => void;
+  onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>, commit?: boolean) => void;
+  onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>, commit?: boolean) => void;
+}
+
+const BG_SWATCHES = ['#0B0E14', '#000000', '#0F172A', '#1E293B', '#F8FAFC'];
+const TITLE_COLORS = ['#F8FAFC', '#F59E0B', '#38BDF8', '#10B981', '#0F172A'];
+
+export function InspectorPanel({
+  project,
+  assets,
+  selectedClipId,
+  selectedTrackType,
+  onUpdateProjectBg,
+  onUpdateVideoClip,
+  onUpdateAudioClip,
+}: InspectorPanelProps) {
+  const selectedVideo =
+    selectedTrackType === 'video'
+      ? project.videoClips.find((c) => c.id === selectedClipId) ?? null
+      : null;
+
+  const selectedAudio =
+    selectedTrackType === 'audio'
+      ? project.audioClips.find((c) => c.id === selectedClipId) ?? null
+      : null;
+
+  const assetForClip = selectedVideo
+    ? assets.find((a) => a.id === selectedVideo.assetId)
+    : selectedAudio
+    ? assets.find((a) => a.id === selectedAudio.assetId)
+    : null;
+
+  if (!selectedVideo && !selectedAudio) {
+    return (
+      <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto">
+        <h2 className="font-display text-sm font-semibold text-[#F1F5F9]">Frame Settings</h2>
+        <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
+          Select a slide or audio clip on the timeline to adjust its size, pan/zoom motion, transitions, or slide title.
+        </p>
+
+        <div className="mt-6 pt-5 border-t border-[#232B3D]">
+          <label className="block text-xs font-medium text-[#F1F5F9] mb-2.5">
+            Canvas Background
+          </label>
+          <div className="flex items-center gap-2">
+            {BG_SWATCHES.map((swatch) => (
+              <button
+                key={swatch}
+                type="button"
+                onClick={() => onUpdateProjectBg(swatch)}
+                title={swatch}
+                style={{ backgroundColor: swatch }}
+                className={`w-7 h-7 rounded-md border transition-transform ${
+                  project.backgroundColor.toLowerCase() === swatch.toLowerCase()
+                    ? 'border-[#3B82F6] scale-105'
+                    : 'border-[#232B3D]'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="mt-6 pt-5 border-t border-[#232B3D] space-y-3 text-xs text-[#94A3B8]">
+          <p className="font-medium text-[#F1F5F9]">Presentation Shortcuts</p>
+          <div className="flex justify-between">
+            <span>Play / Pause</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">Space</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Split Selected Clip</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">S</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Delete Selected</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">Del / Backspace</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Undo / Redo</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">Ctrl+Z / Ctrl+Y</span>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  if (selectedAudio) {
+    const maxAudioDur = assetForClip?.duration ?? 300;
+    return (
+      <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto space-y-5">
+        <div>
+          <h2 className="font-display text-sm font-semibold text-[#F1F5F9]">Audio Inspector</h2>
+          <p className="mt-0.5 text-xs text-[#94A3B8] truncate">{assetForClip?.name ?? 'Audio Clip'}</p>
+        </div>
+
+        <div className="pt-4 border-t border-[#232B3D] space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-[#94A3B8] mb-1">Start (sec)</label>
+              <input
+                type="number"
+                step={0.1}
+                min={0}
+                value={Number(selectedAudio.startTime.toFixed(2))}
+                onChange={(e) =>
+                  onUpdateAudioClip(selectedAudio.id, {
+                    startTime: Math.max(0, Number(e.target.value) || 0),
+                  })
+                }
+                className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] text-[#94A3B8] mb-1">Duration (sec)</label>
+              <input
+                type="number"
+                step={0.1}
+                min={0.5}
+                max={Math.max(0.5, maxAudioDur - selectedAudio.trimStart)}
+                value={Number(selectedAudio.duration.toFixed(2))}
+                onChange={(e) =>
+                  onUpdateAudioClip(selectedAudio.id, {
+                    duration: Math.max(
+                      0.5,
+                      Math.min(maxAudioDur - selectedAudio.trimStart, Number(e.target.value) || 0.5)
+                    ),
+                  })
+                }
+                className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+              />
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#94A3B8]">Trim Start Offset</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">{selectedAudio.trimStart.toFixed(1)}s</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={Math.max(0, maxAudioDur - 0.5)}
+              step={0.1}
+              value={selectedAudio.trimStart}
+              onChange={(e) => {
+                const trimStart = Number(e.target.value);
+                const maxLen = Math.max(0.5, maxAudioDur - trimStart);
+                onUpdateAudioClip(
+                  selectedAudio.id,
+                  { trimStart, duration: Math.min(selectedAudio.duration, maxLen) },
+                  false
+                );
+              }}
+              onMouseUp={() => onUpdateAudioClip(selectedAudio.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-[#232B3D] space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-[#F1F5F9]">Volume & Muting</span>
+            <button
+              type="button"
+              onClick={() => onUpdateAudioClip(selectedAudio.id, { muted: !selectedAudio.muted })}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs rounded border transition-colors ${
+                selectedAudio.muted
+                  ? 'border-red-500/50 bg-red-500/10 text-red-300'
+                  : 'border-[#232B3D] bg-[#1A2130] text-[#F1F5F9]'
+              }`}
+            >
+              {selectedAudio.muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              {selectedAudio.muted ? 'Muted' : 'Active'}
+            </button>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#94A3B8]">Gain Level</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">{Math.round(selectedAudio.volume * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.02}
+              value={selectedAudio.volume}
+              onChange={(e) =>
+                onUpdateAudioClip(selectedAudio.id, { volume: Number(e.target.value) }, false)
+              }
+              onMouseUp={() => onUpdateAudioClip(selectedAudio.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#94A3B8]">Fade In</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">{selectedAudio.fadeInDuration.toFixed(1)}s</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={Math.min(5, selectedAudio.duration)}
+              step={0.1}
+              value={selectedAudio.fadeInDuration}
+              onChange={(e) =>
+                onUpdateAudioClip(selectedAudio.id, { fadeInDuration: Number(e.target.value) }, false)
+              }
+              onMouseUp={() => onUpdateAudioClip(selectedAudio.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#94A3B8]">Fade Out</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">{selectedAudio.fadeOutDuration.toFixed(1)}s</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={Math.min(5, selectedAudio.duration)}
+              step={0.1}
+              value={selectedAudio.fadeOutDuration}
+              onChange={(e) =>
+                onUpdateAudioClip(selectedAudio.id, { fadeOutDuration: Number(e.target.value) }, false)
+              }
+              onMouseUp={() => onUpdateAudioClip(selectedAudio.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+        </div>
+      </aside>
+    );
+  }
+
+  // Video (Slide) Inspector
+  const clip = selectedVideo!;
+  return (
+    <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto space-y-5">
+      <div>
+        <h2 className="font-display text-sm font-semibold text-[#F1F5F9]">Slide Inspector</h2>
+        <p className="mt-0.5 text-xs text-[#94A3B8] truncate">{assetForClip?.name ?? 'Image Slide'}</p>
+      </div>
+
+      {/* Timing */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-[11px] text-[#94A3B8] mb-1">Start (sec)</label>
+            <input
+              type="number"
+              step={0.1}
+              min={0}
+              value={Number(clip.startTime.toFixed(2))}
+              onChange={(e) =>
+                onUpdateVideoClip(clip.id, { startTime: Math.max(0, Number(e.target.value) || 0) })
+              }
+              className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+            />
+          </div>
+          <div>
+            <label className="block text-[11px] text-[#94A3B8] mb-1">Duration (sec)</label>
+            <input
+              type="number"
+              step={0.1}
+              min={0.5}
+              max={120}
+              value={Number(clip.duration.toFixed(2))}
+              onChange={(e) =>
+                onUpdateVideoClip(clip.id, {
+                  duration: Math.max(0.5, Math.min(120, Number(e.target.value) || 0.5)),
+                })
+              }
+              className="w-full px-2.5 py-1.5 text-xs font-mono-tabular bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Image Size & Position */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-[#F1F5F9]">Size & Frame Position</span>
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateVideoClip(clip.id, { scale: 1, offsetX: 0, offsetY: 0 })
+            }
+            className="inline-flex items-center gap-1 text-[11px] text-[#94A3B8] hover:text-[#F1F5F9] transition-colors"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Reset
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 p-1 bg-[#0B0E14] rounded-md border border-[#232B3D]">
+          <button
+            type="button"
+            onClick={() => onUpdateVideoClip(clip.id, { fitMode: 'cover' })}
+            className={`py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+              clip.fitMode === 'cover' ? 'bg-[#1A2130] text-[#F1F5F9]' : 'text-[#94A3B8] hover:text-[#F1F5F9]'
+            }`}
+          >
+            Fill Frame
+          </button>
+          <button
+            type="button"
+            onClick={() => onUpdateVideoClip(clip.id, { fitMode: 'contain' })}
+            className={`py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+              clip.fitMode === 'contain' ? 'bg-[#1A2130] text-[#F1F5F9]' : 'text-[#94A3B8] hover:text-[#F1F5F9]'
+            }`}
+          >
+            Fit Inside
+          </button>
+        </div>
+
+        <div>
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-[#94A3B8]">Image Size</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">{Math.round(clip.scale * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={0.25}
+            max={2.5}
+            step={0.01}
+            value={clip.scale}
+            onChange={(e) => onUpdateVideoClip(clip.id, { scale: Number(e.target.value) }, false)}
+            onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+            className="w-full"
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <div className="flex items-center justify-between text-[11px] mb-1">
+              <span className="text-[#94A3B8]">X Offset</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">{clip.offsetX.toFixed(0)}%</span>
+            </div>
+            <input
+              type="range"
+              min={-100}
+              max={100}
+              step={1}
+              value={clip.offsetX}
+              onChange={(e) => onUpdateVideoClip(clip.id, { offsetX: Number(e.target.value) }, false)}
+              onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+          <div>
+            <div className="flex items-center justify-between text-[11px] mb-1">
+              <span className="text-[#94A3B8]">Y Offset</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">{clip.offsetY.toFixed(0)}%</span>
+            </div>
+            <input
+              type="range"
+              min={-100}
+              max={100}
+              step={1}
+              value={clip.offsetY}
+              onChange={(e) => onUpdateVideoClip(clip.id, { offsetY: Number(e.target.value) }, false)}
+              onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Motion Animation */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <span className="block text-xs font-semibold text-[#F1F5F9]">Motion Animation</span>
+        <div className="grid grid-cols-2 gap-1.5">
+          {ANIMATION_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              onClick={() => onUpdateVideoClip(clip.id, { animationType: opt.value })}
+              className={`px-2.5 py-1.5 text-xs font-medium rounded border text-left transition-colors whitespace-nowrap truncate ${
+                clip.animationType === opt.value
+                  ? 'border-[#3B82F6] bg-[#3B82F6]/15 text-[#F1F5F9]'
+                  : 'border-[#232B3D] bg-[#0B0E14] text-[#94A3B8] hover:text-[#F1F5F9]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {clip.animationType !== 'none' && (
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#94A3B8]">Motion Strength</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">
+                {Math.round(clip.animationIntensity * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.1}
+              max={1}
+              step={0.05}
+              value={clip.animationIntensity}
+              onChange={(e) =>
+                onUpdateVideoClip(clip.id, { animationIntensity: Number(e.target.value) }, false)
+              }
+              onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Fade Transitions */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <span className="block text-xs font-semibold text-[#F1F5F9]">Fade Transitions</span>
+        <div>
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-[#94A3B8]">Fade In</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">{clip.fadeInDuration.toFixed(1)}s</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.min(3, clip.duration / 2)}
+            step={0.1}
+            value={clip.fadeInDuration}
+            onChange={(e) =>
+              onUpdateVideoClip(clip.id, { fadeInDuration: Number(e.target.value) }, false)
+            }
+            onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+            className="w-full"
+          />
+        </div>
+        <div>
+          <div className="flex items-center justify-between text-xs mb-1">
+            <span className="text-[#94A3B8]">Fade Out</span>
+            <span className="font-mono-tabular text-[#F1F5F9]">{clip.fadeOutDuration.toFixed(1)}s</span>
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={Math.min(3, clip.duration / 2)}
+            step={0.1}
+            value={clip.fadeOutDuration}
+            onChange={(e) =>
+              onUpdateVideoClip(clip.id, { fadeOutDuration: Number(e.target.value) }, false)
+            }
+            onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+            className="w-full"
+          />
+        </div>
+      </div>
+
+      {/* Optional Slide Title Overlay */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F1F5F9]">
+            <Type className="w-3.5 h-3.5 text-[#3B82F6]" />
+            Slide Title Overlay
+          </span>
+          <input
+            type="checkbox"
+            checked={clip.titleOverlay.enabled}
+            onChange={(e) =>
+              onUpdateVideoClip(clip.id, {
+                titleOverlay: { ...clip.titleOverlay, enabled: e.target.checked },
+              })
+            }
+            className="w-4 h-4 accent-[#3B82F6] cursor-pointer"
+          />
+        </div>
+
+        {clip.titleOverlay.enabled && (
+          <div className="space-y-3">
+            <input
+              type="text"
+              placeholder="Slide title"
+              value={clip.titleOverlay.title}
+              onChange={(e) =>
+                onUpdateVideoClip(
+                  clip.id,
+                  { titleOverlay: { ...clip.titleOverlay, title: e.target.value } },
+                  false
+                )
+              }
+              onBlur={() => onUpdateVideoClip(clip.id, {}, true)}
+              className="w-full px-2.5 py-1.5 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+            />
+            <input
+              type="text"
+              placeholder="Optional subtitle"
+              value={clip.titleOverlay.subtitle}
+              onChange={(e) =>
+                onUpdateVideoClip(
+                  clip.id,
+                  { titleOverlay: { ...clip.titleOverlay, subtitle: e.target.value } },
+                  false
+                )
+              }
+              onBlur={() => onUpdateVideoClip(clip.id, {}, true)}
+              className="w-full px-2.5 py-1.5 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+            />
+
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={clip.titleOverlay.position}
+                onChange={(e) =>
+                  onUpdateVideoClip(clip.id, {
+                    titleOverlay: {
+                      ...clip.titleOverlay,
+                      position: e.target.value as TitlePosition,
+                    },
+                  })
+                }
+                className="px-2 py-1.5 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+              >
+                <option value="bottom-left">Bottom Left</option>
+                <option value="bottom-center">Bottom Center</option>
+                <option value="center">Center Slide</option>
+                <option value="top-center">Top Center</option>
+              </select>
+
+              <div className="flex items-center justify-end gap-1.5">
+                {TITLE_COLORS.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() =>
+                      onUpdateVideoClip(clip.id, {
+                        titleOverlay: { ...clip.titleOverlay, textColor: c },
+                      })
+                    }
+                    style={{ backgroundColor: c }}
+                    className={`w-5 h-5 rounded border ${
+                      clip.titleOverlay.textColor === c ? 'border-[#3B82F6]' : 'border-[#232B3D]'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between text-xs mb-1">
+                <span className="text-[#94A3B8]">Title Font Size</span>
+                <span className="font-mono-tabular text-[#F1F5F9]">{clip.titleOverlay.fontSize}px</span>
+              </div>
+              <input
+                type="range"
+                min={32}
+                max={96}
+                step={2}
+                value={clip.titleOverlay.fontSize}
+                onChange={(e) =>
+                  onUpdateVideoClip(
+                    clip.id,
+                    { titleOverlay: { ...clip.titleOverlay, fontSize: Number(e.target.value) } },
+                    false
+                  )
+                }
+                onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+                className="w-full"
+              />
+            </div>
+
+            <label className="flex items-center justify-between text-xs text-[#94A3B8] cursor-pointer">
+              <span>Contrast Backdrop Scrim</span>
+              <input
+                type="checkbox"
+                checked={clip.titleOverlay.showScrim}
+                onChange={(e) =>
+                  onUpdateVideoClip(clip.id, {
+                    titleOverlay: { ...clip.titleOverlay, showScrim: e.target.checked },
+                  })
+                }
+                className="w-4 h-4 accent-[#3B82F6]"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
