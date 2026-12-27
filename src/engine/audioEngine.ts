@@ -53,7 +53,12 @@ export class AudioPlaybackController {
     this.activeNodes = [];
   }
 
-  async startFrom(timeSec: number, clips: AudioClip[], assets: MediaAsset[]): Promise<void> {
+  async startFrom(
+    timeSec: number,
+    clips: AudioClip[],
+    assets: MediaAsset[],
+    mutedTrackIds: Set<string> = new Set()
+  ): Promise<void> {
     this.stopAll();
     if (clips.length === 0) return;
 
@@ -62,7 +67,8 @@ export class AudioPlaybackController {
     const now = ctx.currentTime;
 
     for (const clip of clips) {
-      if (clip.muted) continue;
+      const trackId = clip.trackId ?? 'audio-1';
+      if (clip.muted || mutedTrackIds.has(trackId)) continue;
       const buf = this.bufferCache.get(clip.assetId);
       if (!buf) continue;
 
@@ -202,8 +208,13 @@ export async function exportTimelineVideo(
   const startAt = audioCtx.currentTime + 0.05;
   const scheduledSources: AudioBufferSourceNode[] = [];
 
+  const mutedTrackIds = new Set(
+    (project.audioTracks ?? []).filter((t) => t.muted).map((t) => t.id)
+  );
+
   for (const clip of project.audioClips) {
-    if (clip.muted) continue;
+    const trackId = clip.trackId ?? 'audio-1';
+    if (clip.muted || mutedTrackIds.has(trackId)) continue;
     const buf = audioBuffers.get(clip.assetId);
     if (!buf) continue;
     const source = audioCtx.createBufferSource();

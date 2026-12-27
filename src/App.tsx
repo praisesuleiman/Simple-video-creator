@@ -6,7 +6,13 @@ import { InspectorPanel } from './components/InspectorPanel';
 import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
 import { AudioPlaybackController } from './engine/audioEngine';
-import { getContentEndTime, getTimelineDuration } from './engine/canvasRenderer';
+import {
+  findPreviousSameImageClip,
+  getClipTrackId,
+  getContentEndTime,
+  getTimelineDuration,
+  getVideoTracks,
+} from './engine/canvasRenderer';
 import { createOfflineSampleDeck, generateId, importMediaFile } from './engine/mediaLoader';
 import {
   buildPortableProjectBundle,
@@ -22,9 +28,11 @@ import {
   createInitialProject,
   type AspectRatioPreset,
   type AudioClip,
+  type AudioTrack,
   type MediaAsset,
   type ProjectState,
   type VideoClip,
+  type VideoTrack,
 } from './types/editor';
 
 const MAX_HISTORY = 40;
@@ -151,9 +159,19 @@ export default function App() {
     });
   }, []);
 
-  const buildVideoClipFromAsset = (asset: MediaAsset, startTime: number): VideoClip => ({
+  const getDefaultVideoTrackId = (): string => {
+    const tracks = getVideoTracks(projectRef.current);
+    return tracks[tracks.length - 1].id;
+  };
+
+  const buildVideoClipFromAsset = (
+    asset: MediaAsset,
+    startTime: number,
+    trackId?: string
+  ): VideoClip => ({
     id: generateId('vclip'),
     assetId: asset.id,
+    trackId: trackId ?? getDefaultVideoTrackId(),
     startTime: Math.max(0, Math.round(startTime * 100) / 100),
     duration: 5,
     scale: 1,
@@ -164,12 +182,26 @@ export default function App() {
     animationIntensity: 0.4,
     fadeInDuration: 0.5,
     fadeOutDuration: 0.5,
+    transitionInType: 'fade',
+    transitionOutType: 'fade',
+    transitionInFadeBlend: false,
+    transitionOutFadeBlend: false,
     titleOverlay: createDefaultTitleOverlay(),
   });
 
-  const buildAudioClipFromAsset = (asset: MediaAsset, startTime: number): AudioClip => ({
+  const getDefaultAudioTrackId = (): string => {
+    const tracks = projectRef.current.audioTracks;
+    return tracks && tracks.length > 0 ? tracks[0].id : 'audio-1';
+  };
+
+  const buildAudioClipFromAsset = (
+    asset: MediaAsset,
+    startTime: number,
+    trackId?: string
+  ): AudioClip => ({
     id: generateId('aclip'),
     assetId: asset.id,
+    trackId: trackId ?? getDefaultAudioTrackId(),
     startTime: Math.max(0, Math.round(startTime * 100) / 100),
     duration: Math.max(0.5, asset.duration),
     trimStart: 0,
@@ -180,14 +212,20 @@ export default function App() {
   });
 
   const handleAddAssetToTimeline = useCallback(
-    (asset: MediaAsset, targetTime?: number) => {
+    (
+      asset: MediaAsset,
+      targetTime?: number,
+      audioTrackId?: string,
+      videoTrackId?: string
+    ) => {
       if (asset.type === 'image') {
-        const endOfVideo = projectRef.current.videoClips.reduce(
-          (acc, c) => Math.max(acc, c.startTime + c.duration),
-          0
-        );
+        const tracks = getVideoTracks(projectRef.current);
+        const targetTrackId = videoTrackId ?? tracks[tracks.length - 1].id;
+        const endOfVideo = projectRef.current.videoClips
+          .filter((c) => getClipTrackId(c, tracks) === targetTrackId)
+          .reduce((acc, c) => Math.max(acc, c.startTime + c.duration), 0);
         const startAt = targetTime !== undefined ? targetTime : endOfVideo;
-        const newClip = buildVideoClipFromAsset(asset, startAt);
+        const newClip = buildVideoClipFromAsset(asset, startAt, targetTrackId);
         commitProjectChange((prev) => ({
           ...prev,
           videoClips: [...prev.videoClips, newClip],
@@ -196,12 +234,12 @@ export default function App() {
         setSelectedClipId(newClip.id);
         setCurrentTime(newClip.startTime + 0.05);
       } else {
-        const endOfAudio = projectRef.current.audioClips.reduce(
-          (acc, c) => Math.max(acc, c.startTime + c.duration),
-          0
-        );
+        const targetTrackId = audioTrackId ?? getDefaultAudioTrackId();
+        const endOfAudio = projectRef.current.audioClips
+          .filter((c) => (c.trackId ?? getDefaultAudioTrackId()) === targetTrackId)
+          .reduce((acc, c) => Math.max(acc, c.startTime + c.duration), 0);
         const startAt = targetTime !== undefined ? targetTime : endOfAudio;
-        const newClip = buildAudioClipFromAsset(asset, startAt);
+        const newClip = buildAudioClipFromAsset(asset, startAt, targetTrackId);
         commitProjectChange((prev) => ({
           ...prev,
           audioClips: [...prev.audioClips, newClip],
@@ -216,7 +254,12 @@ export default function App() {
   const handleImportFiles = useCallback(
     async (
       fileList: FileList | File[],
-      autoPlace?: { track?: 'video' | 'audio' | 'auto'; startTime?: number }
+      autoPlace?: {
+        track?: 'video' | 'audio' | 'auto';
+        startTime?: number;
+        audioTrackId?: string;
+        videoTrackId?: string;
+      }
     ) => {
       const files = Array.from(fileList);
       if (files.length === 0) return;
@@ -238,31 +281,34 @@ export default function App() {
           setAssets((prev) => [...prev, ...addedAssets]);
 
           if (autoPlace) {
+            const videoTracks = getVideoTracks(projectRef.current);
+            const targetVideoTrackId =
+              autoPlace.videoTrackId ?? videoTracks[videoTracks.length - 1].id;
+            const targetAudioTrackId = autoPlace.audioTrackId ?? getDefaultAudioTrackId();
+
             let videoCursor =
               autoPlace.startTime !== undefined
                 ? autoPlace.startTime
-                : projectRef.current.videoClips.reduce(
-                    (acc, c) => Math.max(acc, c.startTime + c.duration),
-                    0
-                  );
+                : projectRef.current.videoClips
+                    .filter((c) => getClipTrackId(c, videoTracks) === targetVideoTrackId)
+                    .reduce((acc, c) => Math.max(acc, c.startTime + c.duration), 0);
             let audioCursor =
               autoPlace.startTime !== undefined
                 ? autoPlace.startTime
-                : projectRef.current.audioClips.reduce(
-                    (acc, c) => Math.max(acc, c.startTime + c.duration),
-                    0
-                  );
+                : projectRef.current.audioClips
+                    .filter((c) => (c.trackId ?? getDefaultAudioTrackId()) === targetAudioTrackId)
+                    .reduce((acc, c) => Math.max(acc, c.startTime + c.duration), 0);
 
             const newVideoClips: VideoClip[] = [];
             const newAudioClips: AudioClip[] = [];
 
             for (const asset of addedAssets) {
               if (asset.type === 'image' && autoPlace.track !== 'audio') {
-                const vc = buildVideoClipFromAsset(asset, videoCursor);
+                const vc = buildVideoClipFromAsset(asset, videoCursor, targetVideoTrackId);
                 newVideoClips.push(vc);
                 videoCursor += vc.duration;
               } else if (asset.type === 'audio' && autoPlace.track !== 'video') {
-                const ac = buildAudioClipFromAsset(asset, audioCursor);
+                const ac = buildAudioClipFromAsset(asset, audioCursor, targetAudioTrackId);
                 newAudioClips.push(ac);
                 audioCursor += ac.duration;
               }
@@ -293,18 +339,24 @@ export default function App() {
   );
 
   const handleDropAssetAtTime = useCallback(
-    (assetId: string, track: 'video' | 'audio', timeSec: number) => {
+    (
+      assetId: string,
+      track: 'video' | 'audio',
+      timeSec: number,
+      audioTrackId?: string,
+      videoTrackId?: string
+    ) => {
       const asset = assetsRef.current.find((a) => a.id === assetId);
       if (!asset) return;
       if (track === 'video' && asset.type !== 'image') {
-        showToast('Audio files must be dropped onto the Audio track.');
+        showToast('Audio files must be dropped onto an Audio track.');
         return;
       }
       if (track === 'audio' && asset.type !== 'audio') {
-        showToast('Images must be dropped onto the Slides track.');
+        showToast('Images must be dropped onto an Image track.');
         return;
       }
-      handleAddAssetToTimeline(asset, timeSec);
+      handleAddAssetToTimeline(asset, timeSec, audioTrackId, videoTrackId);
     },
     [handleAddAssetToTimeline, showToast]
   );
@@ -402,6 +454,7 @@ export default function App() {
         id: generateId('vclip'),
         startTime: currentTime,
         duration: rightDur,
+        reframeDuration: clip.chainGroupId ? 0 : clip.reframeDuration,
         titleOverlay: { ...clip.titleOverlay },
       };
       commitProjectChange((prev) => ({
@@ -446,6 +499,8 @@ export default function App() {
         ...clip,
         id: generateId('vclip'),
         startTime: clip.startTime + clip.duration,
+        chainGroupId: undefined,
+        reframeDuration: undefined,
         titleOverlay: { ...clip.titleOverlay },
       };
       commitProjectChange((prev) => ({
@@ -489,30 +544,69 @@ export default function App() {
   const handlePackSlidesSequentially = useCallback(
     (overlapSec: number) => {
       commitProjectChange((prev) => {
-        const sorted = [...prev.videoClips].sort((a, b) => a.startTime - b.startTime);
-        let cursor = 0;
-        const packed = sorted.map((clip, index) => {
-          const nextClip: VideoClip = {
-            ...clip,
-            startTime: Math.max(0, Math.round(cursor * 100) / 100),
-            fadeInDuration:
-              overlapSec > 0 && index > 0
-                ? Math.max(clip.fadeInDuration, overlapSec)
-                : clip.fadeInDuration,
-            fadeOutDuration:
-              overlapSec > 0 && index < sorted.length - 1
-                ? Math.max(clip.fadeOutDuration, overlapSec)
-                : clip.fadeOutDuration,
-          };
-          cursor += Math.max(0.5, clip.duration - overlapSec);
-          return nextClip;
-        });
-        return { ...prev, videoClips: packed };
+        const tracks = getVideoTracks(prev);
+        const packedMap = new Map<string, VideoClip>();
+
+        for (const track of tracks) {
+          const trackClips = prev.videoClips
+            .filter((c) => getClipTrackId(c, tracks) === track.id)
+            .sort((a, b) => a.startTime - b.startTime);
+
+          let cursor = 0;
+          for (let index = 0; index < trackClips.length; index++) {
+            const clip = trackClips[index];
+            const prevClip = index > 0 ? trackClips[index - 1] : null;
+            const nextClipRef = index < trackClips.length - 1 ? trackClips[index + 1] : null;
+
+            const isChainedFromPrev = Boolean(
+              prevClip &&
+                prevClip.chainGroupId &&
+                prevClip.chainGroupId === clip.chainGroupId &&
+                prevClip.assetId === clip.assetId
+            );
+            const isChainedToNext = Boolean(
+              nextClipRef &&
+                clip.chainGroupId &&
+                nextClipRef.chainGroupId === clip.chainGroupId &&
+                nextClipRef.assetId === clip.assetId
+            );
+
+            // Chained camera sheets stay flush with zero overlap so glides flow seamlessly
+            const startTime =
+              isChainedFromPrev && prevClip
+                ? Math.round((packedMap.get(prevClip.id)!.startTime + prevClip.duration) * 100) /
+                  100
+                : Math.max(
+                    0,
+                    Math.round((cursor - (index > 0 ? overlapSec : 0)) * 100) / 100
+                  );
+
+            const nextClip: VideoClip = {
+              ...clip,
+              startTime,
+              fadeInDuration:
+                overlapSec > 0 && index > 0 && !isChainedFromPrev
+                  ? Math.max(clip.fadeInDuration, overlapSec)
+                  : clip.fadeInDuration,
+              fadeOutDuration:
+                overlapSec > 0 && index < trackClips.length - 1 && !isChainedToNext
+                  ? Math.max(clip.fadeOutDuration, overlapSec)
+                  : clip.fadeOutDuration,
+            };
+            packedMap.set(clip.id, nextClip);
+            cursor = nextClip.startTime + nextClip.duration;
+          }
+        }
+
+        return {
+          ...prev,
+          videoClips: prev.videoClips.map((c) => packedMap.get(c.id) ?? c),
+        };
       });
       showToast(
         overlapSec > 0
-          ? 'Applied 0.5s crossfade transitions across all slides.'
-          : 'Aligned slides sequentially with no gaps.'
+          ? 'Applied 0.5s crossfade transitions across each image track.'
+          : 'Aligned slides sequentially on each image track.'
       );
     },
     [commitProjectChange, showToast]
@@ -533,10 +627,14 @@ export default function App() {
     }
 
     const startWall = performance.now();
+    const mutedTrackIds = new Set(
+      (projectRef.current.audioTracks ?? []).filter((t) => t.muted).map((t) => t.id)
+    );
     void audioControllerRef.current.startFrom(
       startOffset,
       projectRef.current.audioClips,
-      assetsRef.current
+      assetsRef.current,
+      mutedTrackIds
     );
 
     let rafId = 0;
@@ -665,6 +763,258 @@ export default function App() {
     }
   };
 
+  const handleAddVideoTrack = useCallback(() => {
+    commitProjectChange((prev) => {
+      const existing = getVideoTracks(prev);
+      const maxNum = existing.reduce((m, t) => {
+        const match = t.name.match(/(\d+)$/);
+        return match ? Math.max(m, Number(match[1])) : m;
+      }, existing.length);
+      const newTrack: VideoTrack = {
+        id: generateId('vtrack'),
+        name: `Slides ${maxNum + 1}`,
+        hidden: false,
+      };
+      // Stamp explicit trackId onto legacy unassigned clips so prepending a front layer never shifts them
+      const stampedClips = prev.videoClips.map((c) =>
+        c.trackId ? c : { ...c, trackId: getClipTrackId(c, existing) }
+      );
+      return {
+        ...prev,
+        videoTracks: [newTrack, ...existing],
+        videoClips: stampedClips,
+      };
+    });
+  }, [commitProjectChange]);
+
+  const handleToggleVideoTrackHidden = useCallback(
+    (trackId: string) => {
+      commitProjectChange((prev) => {
+        const existing = getVideoTracks(prev);
+        return {
+          ...prev,
+          videoTracks: existing.map((t) =>
+            t.id === trackId ? { ...t, hidden: !t.hidden } : t
+          ),
+        };
+      });
+    },
+    [commitProjectChange]
+  );
+
+  const handleDeleteVideoTrack = useCallback(
+    (trackId: string) => {
+      const existingTracks = getVideoTracks(projectRef.current);
+      if (existingTracks.length <= 1) return;
+      const deletedClipIds = new Set(
+        projectRef.current.videoClips
+          .filter((c) => getClipTrackId(c, existingTracks) === trackId)
+          .map((c) => c.id)
+      );
+      commitProjectChange((prev) => {
+        const existing = getVideoTracks(prev);
+        if (existing.length <= 1) return prev;
+        return {
+          ...prev,
+          videoTracks: existing.filter((t) => t.id !== trackId),
+          videoClips: prev.videoClips.filter(
+            (c) => getClipTrackId(c, existing) !== trackId
+          ),
+        };
+      });
+      if (selectedTrackType === 'video' && selectedClipId && deletedClipIds.has(selectedClipId)) {
+        setSelectedClipId(null);
+        setSelectedTrackType(null);
+      }
+    },
+    [commitProjectChange, selectedClipId, selectedTrackType]
+  );
+
+  const handleChainNextView = useCallback(
+    (clipId: string) => {
+      const currentProject = projectRef.current;
+      const sourceClip = currentProject.videoClips.find((c) => c.id === clipId);
+      if (!sourceClip) return;
+
+      const tracks = getVideoTracks(currentProject);
+      const sourceTrackId = getClipTrackId(sourceClip, tracks);
+      const groupId = sourceClip.chainGroupId || generateId('chain');
+      const insertAt = Math.round((sourceClip.startTime + sourceClip.duration) * 100) / 100;
+      const reframeDuration = Math.min(
+        0.8,
+        Math.max(0.2, Math.round(sourceClip.duration * 0.4 * 10) / 10)
+      );
+
+      const newClip: VideoClip = {
+        ...sourceClip,
+        id: generateId('vclip'),
+        trackId: sourceTrackId,
+        startTime: insertAt,
+        duration: sourceClip.duration,
+        animationType: 'none',
+        chainGroupId: groupId,
+        reframeDuration,
+        titleOverlay: { ...sourceClip.titleOverlay },
+      };
+
+      commitProjectChange((prev) => {
+        const prevTracks = getVideoTracks(prev);
+        const updatedClips = prev.videoClips.map((c) => {
+          if (c.id === sourceClip.id) {
+            return { ...c, trackId: sourceTrackId, chainGroupId: groupId };
+          }
+          if (
+            getClipTrackId(c, prevTracks) === sourceTrackId &&
+            c.startTime >= insertAt - 0.02
+          ) {
+            return {
+              ...c,
+              startTime: Math.round((c.startTime + newClip.duration) * 100) / 100,
+            };
+          }
+          return c;
+        });
+        return {
+          ...prev,
+          videoClips: [...updatedClips, newClip],
+        };
+      });
+
+      setSelectedTrackType('video');
+      setSelectedClipId(newClip.id);
+      setCurrentTime(Math.min(insertAt + reframeDuration + 0.05, insertAt + newClip.duration - 0.05));
+      showToast('Added chained camera view. Zoom or pan to set its target framing.');
+    },
+    [commitProjectChange, showToast]
+  );
+
+  const handleLinkToPrevious = useCallback(
+    (clipId: string) => {
+      const currentProject = projectRef.current;
+      const clip = currentProject.videoClips.find((c) => c.id === clipId);
+      if (!clip) return;
+      const prevClip = findPreviousSameImageClip(currentProject, clip);
+      if (!prevClip) {
+        showToast('Place another clip of the same image immediately before this one first.');
+        return;
+      }
+
+      const oldClipGroup = clip.chainGroupId;
+      const groupId = prevClip.chainGroupId || oldClipGroup || generateId('chain');
+      const snappedStart =
+        Math.abs(clip.startTime - (prevClip.startTime + prevClip.duration)) > 0.05
+          ? Math.round((prevClip.startTime + prevClip.duration) * 100) / 100
+          : clip.startTime;
+      const defaultReframe =
+        clip.reframeDuration ??
+        Math.min(0.8, Math.max(0.2, Math.round(clip.duration * 0.4 * 10) / 10));
+
+      commitProjectChange((prev) => ({
+        ...prev,
+        videoClips: prev.videoClips.map((c) => {
+          if (c.id === prevClip.id) {
+            return { ...c, chainGroupId: groupId };
+          }
+          if (c.id === clip.id) {
+            return {
+              ...c,
+              startTime: snappedStart,
+              chainGroupId: groupId,
+              reframeDuration: defaultReframe,
+            };
+          }
+          if (oldClipGroup && c.chainGroupId === oldClipGroup) {
+            return { ...c, chainGroupId: groupId };
+          }
+          return c;
+        }),
+      }));
+      showToast('Linked camera views into one seamless sequence.');
+    },
+    [commitProjectChange, showToast]
+  );
+
+  const handleUnlinkFromChain = useCallback(
+    (clipId: string) => {
+      commitProjectChange((prev) => ({
+        ...prev,
+        videoClips: prev.videoClips.map((c) =>
+          c.id === clipId ? { ...c, chainGroupId: undefined } : c
+        ),
+      }));
+      showToast('Unlinked slide from camera chain.');
+    },
+    [commitProjectChange, showToast]
+  );
+
+  const handleAddAudioTrack = useCallback(() => {
+    commitProjectChange((prev) => {
+      const existing =
+        prev.audioTracks && prev.audioTracks.length > 0
+          ? prev.audioTracks
+          : [{ id: 'audio-1', name: 'Audio 1', muted: false }];
+      const nextNum = existing.length + 1;
+      const newTrack: AudioTrack = {
+        id: generateId('atrack'),
+        name: `Audio ${nextNum}`,
+        muted: false,
+      };
+      return { ...prev, audioTracks: [...existing, newTrack] };
+    });
+  }, [commitProjectChange]);
+
+  const handleToggleAudioTrackMute = useCallback(
+    (trackId: string) => {
+      commitProjectChange((prev) => {
+        const existing =
+          prev.audioTracks && prev.audioTracks.length > 0
+            ? prev.audioTracks
+            : [{ id: 'audio-1', name: 'Audio 1', muted: false }];
+        return {
+          ...prev,
+          audioTracks: existing.map((t) =>
+            t.id === trackId ? { ...t, muted: !t.muted } : t
+          ),
+        };
+      });
+    },
+    [commitProjectChange]
+  );
+
+  const handleDeleteAudioTrack = useCallback(
+    (trackId: string) => {
+      const existingAudio =
+        projectRef.current.audioTracks && projectRef.current.audioTracks.length > 0
+          ? projectRef.current.audioTracks
+          : [{ id: 'audio-1', name: 'Audio 1', muted: false }];
+      if (existingAudio.length <= 1) return;
+      const deletedClipIds = new Set(
+        projectRef.current.audioClips
+          .filter((c) => (c.trackId ?? existingAudio[0].id) === trackId)
+          .map((c) => c.id)
+      );
+      commitProjectChange((prev) => {
+        const existing =
+          prev.audioTracks && prev.audioTracks.length > 0
+            ? prev.audioTracks
+            : [{ id: 'audio-1', name: 'Audio 1', muted: false }];
+        if (existing.length <= 1) return prev;
+        return {
+          ...prev,
+          audioTracks: existing.filter((t) => t.id !== trackId),
+          audioClips: prev.audioClips.filter(
+            (c) => (c.trackId ?? existing[0].id) !== trackId
+          ),
+        };
+      });
+      if (selectedTrackType === 'audio' && selectedClipId && deletedClipIds.has(selectedClipId)) {
+        setSelectedClipId(null);
+        setSelectedTrackType(null);
+      }
+    },
+    [commitProjectChange, selectedClipId, selectedTrackType]
+  );
+
   const handleConfirmReset = async () => {
     setIsPlaying(false);
     for (const asset of assets) {
@@ -746,6 +1096,9 @@ export default function App() {
           }
           onUpdateVideoClip={handleUpdateVideoClip}
           onUpdateAudioClip={handleUpdateAudioClip}
+          onChainNextView={handleChainNextView}
+          onLinkToPrevious={handleLinkToPrevious}
+          onUnlinkFromChain={handleUnlinkFromChain}
         />
       </main>
 
@@ -763,13 +1116,19 @@ export default function App() {
         onUpdateVideoClip={handleUpdateVideoClip}
         onUpdateAudioClip={handleUpdateAudioClip}
         onDropAssetAtTime={handleDropAssetAtTime}
-        onDropFilesOnTrack={(files, track, timeSec) =>
-          void handleImportFiles(files, { track, startTime: timeSec })
+        onDropFilesOnTrack={(files, track, timeSec, audioTrackId, videoTrackId) =>
+          void handleImportFiles(files, { track, startTime: timeSec, audioTrackId, videoTrackId })
         }
         onSplitSelected={handleSplitSelected}
         onDuplicateSelected={handleDuplicateSelected}
         onDeleteSelected={handleDeleteSelected}
         onPackSlidesSequentially={handlePackSlidesSequentially}
+        onAddVideoTrack={handleAddVideoTrack}
+        onToggleVideoTrackHidden={handleToggleVideoTrackHidden}
+        onDeleteVideoTrack={handleDeleteVideoTrack}
+        onAddAudioTrack={handleAddAudioTrack}
+        onToggleAudioTrackMute={handleToggleAudioTrackMute}
+        onDeleteAudioTrack={handleDeleteAudioTrack}
       />
 
       {showExportModal && (

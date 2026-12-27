@@ -1,10 +1,18 @@
-import { RotateCcw, Type, Volume2, VolumeX } from 'lucide-react';
-import { ANIMATION_OPTIONS } from '../types/editor';
+import { Link2, Plus, RotateCcw, Shuffle, Type, Unlink2, Volume2, VolumeX } from 'lucide-react';
+import { ANIMATION_OPTIONS, TRANSITION_OPTIONS } from '../types/editor';
+import {
+  findPreviousSameImageClip,
+  getClipTrackId,
+  getVideoTracks,
+  resolveClipChains,
+  resolveTransitionType,
+} from '../engine/canvasRenderer';
 import type {
   AudioClip,
   MediaAsset,
   ProjectState,
   TitlePosition,
+  TransitionType,
   VideoClip,
 } from '../types/editor';
 
@@ -16,6 +24,9 @@ interface InspectorPanelProps {
   onUpdateProjectBg: (color: string) => void;
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>, commit?: boolean) => void;
   onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>, commit?: boolean) => void;
+  onChainNextView: (clipId: string) => void;
+  onLinkToPrevious: (clipId: string) => void;
+  onUnlinkFromChain: (clipId: string) => void;
 }
 
 const BG_SWATCHES = ['#0B0E14', '#000000', '#0F172A', '#1E293B', '#F8FAFC'];
@@ -29,6 +40,9 @@ export function InspectorPanel({
   onUpdateProjectBg,
   onUpdateVideoClip,
   onUpdateAudioClip,
+  onChainNextView,
+  onLinkToPrevious,
+  onUnlinkFromChain,
 }: InspectorPanelProps) {
   const selectedVideo =
     selectedTrackType === 'video'
@@ -101,6 +115,12 @@ export function InspectorPanel({
 
   if (selectedAudio) {
     const maxAudioDur = assetForClip?.duration ?? 300;
+    const tracks =
+      project.audioTracks && project.audioTracks.length > 0
+        ? project.audioTracks
+        : [{ id: 'audio-1', name: 'Audio 1', muted: false }];
+    const activeTrackId = selectedAudio.trackId ?? tracks[0].id;
+
     return (
       <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto space-y-5">
         <div>
@@ -109,6 +129,23 @@ export function InspectorPanel({
         </div>
 
         <div className="pt-4 border-t border-[#232B3D] space-y-3">
+          <div>
+            <label className="block text-[11px] text-[#94A3B8] mb-1">Audio Track</label>
+            <select
+              value={activeTrackId}
+              onChange={(e) =>
+                onUpdateAudioClip(selectedAudio.id, { trackId: e.target.value })
+              }
+              className="w-full px-2.5 py-1.5 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+            >
+              {tracks.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] text-[#94A3B8] mb-1">Start (sec)</label>
@@ -252,6 +289,16 @@ export function InspectorPanel({
 
   // Video (Slide) Inspector
   const clip = selectedVideo!;
+  const videoTracks = getVideoTracks(project);
+  const activeVideoTrackId = getClipTrackId(clip, videoTracks);
+  const chainMap = resolveClipChains(project);
+  const chainInfo = chainMap.get(clip.id) ?? null;
+  const prevSameImage = findPreviousSameImageClip(project, clip);
+  const canLinkPrev =
+    Boolean(prevSameImage) &&
+    (!chainInfo || chainInfo.isChainStart) &&
+    prevSameImage?.id !== chainInfo?.prevClip?.id;
+
   return (
     <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto space-y-5">
       <div>
@@ -259,8 +306,23 @@ export function InspectorPanel({
         <p className="mt-0.5 text-xs text-[#94A3B8] truncate">{assetForClip?.name ?? 'Image Slide'}</p>
       </div>
 
-      {/* Timing */}
+      {/* Track & Timing */}
       <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <div>
+          <label className="block text-[11px] text-[#94A3B8] mb-1">Image Layer Track</label>
+          <select
+            value={activeVideoTrackId}
+            onChange={(e) => onUpdateVideoClip(clip.id, { trackId: e.target.value })}
+            className="w-full px-2.5 py-1.5 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+          >
+            {videoTracks.map((t, idx) => (
+              <option key={t.id} value={t.id}>
+                {t.name} {idx === 0 && videoTracks.length > 1 ? '(Front)' : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label className="block text-[11px] text-[#94A3B8] mb-1">Start (sec)</label>
@@ -339,13 +401,17 @@ export function InspectorPanel({
           <input
             type="range"
             min={0.25}
-            max={2.5}
+            max={10}
             step={0.01}
             value={clip.scale}
             onChange={(e) => onUpdateVideoClip(clip.id, { scale: Number(e.target.value) }, false)}
             onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
             className="w-full"
           />
+          <div className="mt-1 flex items-center justify-between text-[10px] font-mono-tabular text-[#94A3B8]/80">
+            <span>25%</span>
+            <span>1000%</span>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -356,8 +422,8 @@ export function InspectorPanel({
             </div>
             <input
               type="range"
-              min={-100}
-              max={100}
+              min={-400}
+              max={400}
               step={1}
               value={clip.offsetX}
               onChange={(e) => onUpdateVideoClip(clip.id, { offsetX: Number(e.target.value) }, false)}
@@ -372,8 +438,8 @@ export function InspectorPanel({
             </div>
             <input
               type="range"
-              min={-100}
-              max={100}
+              min={-400}
+              max={400}
               step={1}
               value={clip.offsetY}
               onChange={(e) => onUpdateVideoClip(clip.id, { offsetY: Number(e.target.value) }, false)}
@@ -384,9 +450,100 @@ export function InspectorPanel({
         </div>
       </div>
 
+      {/* Linked Camera Chain (Same Image) */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-[#F1F5F9]">Camera Chain</span>
+          <span className="font-mono-tabular text-[11px] text-[#94A3B8]">
+            {chainInfo ? `Sheet ${chainInfo.index + 1} / ${chainInfo.length}` : 'Standalone'}
+          </span>
+        </div>
+
+        <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+          Chain consecutive views of this same image so the camera smoothly glides between angles with only one fade in at the start and one fade out at the end.
+        </p>
+
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChainNextView(clip.id)}
+            className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-white bg-[#3B82F6] hover:bg-[#2563EB] rounded-md transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            Add Chained View
+          </button>
+
+          {canLinkPrev && (
+            <button
+              type="button"
+              onClick={() => onLinkToPrevious(clip.id)}
+              title="Link with the previous clip using the same image"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#F1F5F9] bg-[#1A2130] border border-[#232B3D] hover:border-[#3B82F6] rounded-md transition-colors whitespace-nowrap"
+            >
+              <Link2 className="w-3.5 h-3.5 text-[#3B82F6]" />
+              Link Prev
+            </button>
+          )}
+
+          {chainInfo && (
+            <button
+              type="button"
+              onClick={() => onUnlinkFromChain(clip.id)}
+              title="Break this clip out of the camera chain"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[#94A3B8] hover:text-[#F1F5F9] bg-[#1A2130] border border-[#232B3D] rounded-md transition-colors whitespace-nowrap"
+            >
+              <Unlink2 className="w-3.5 h-3.5" />
+              Unlink
+            </button>
+          )}
+        </div>
+
+        {chainInfo && !chainInfo.isChainStart && (
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="text-[#94A3B8]">Glide From Previous</span>
+              <span className="font-mono-tabular text-[#F1F5F9]">
+                {(clip.reframeDuration ?? 0.8).toFixed(1)}s
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0.2}
+              max={Math.max(0.2, Math.min(3, clip.duration - 0.1))}
+              step={0.1}
+              value={Math.min(clip.duration - 0.1, clip.reframeDuration ?? 0.8)}
+              onChange={(e) =>
+                onUpdateVideoClip(clip.id, { reframeDuration: Number(e.target.value) }, false)
+              }
+              onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+              className="w-full"
+            />
+          </div>
+        )}
+      </div>
+
       {/* Motion Animation */}
       <div className="pt-4 border-t border-[#232B3D] space-y-3">
-        <span className="block text-xs font-semibold text-[#F1F5F9]">Motion Animation</span>
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-[#F1F5F9]">Motion Animation</span>
+          <button
+            type="button"
+            onClick={() => {
+              const choices = ANIMATION_OPTIONS.filter(
+                (o) => o.value !== 'none' && o.value !== clip.animationType
+              );
+              const pick = choices[Math.floor(Math.random() * choices.length)];
+              if (pick) {
+                onUpdateVideoClip(clip.id, { animationType: pick.value });
+              }
+            }}
+            title="Pick a random motion preset"
+            className="inline-flex items-center gap-1 text-[11px] text-[#94A3B8] hover:text-[#F1F5F9] transition-colors"
+          >
+            <Shuffle className="w-3 h-3" />
+            Random
+          </button>
+        </div>
         <div className="grid grid-cols-2 gap-1.5">
           {ANIMATION_OPTIONS.map((opt) => (
             <button
@@ -428,45 +585,188 @@ export function InspectorPanel({
         )}
       </div>
 
-      {/* Fade Transitions */}
-      <div className="pt-4 border-t border-[#232B3D] space-y-3">
-        <span className="block text-xs font-semibold text-[#F1F5F9]">Fade Transitions</span>
-        <div>
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="text-[#94A3B8]">Fade In</span>
-            <span className="font-mono-tabular text-[#F1F5F9]">{clip.fadeInDuration.toFixed(1)}s</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={Math.min(3, clip.duration / 2)}
-            step={0.1}
-            value={clip.fadeInDuration}
-            onChange={(e) =>
-              onUpdateVideoClip(clip.id, { fadeInDuration: Number(e.target.value) }, false)
-            }
-            onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
-            className="w-full"
-          />
-        </div>
-        <div>
-          <div className="flex items-center justify-between text-xs mb-1">
-            <span className="text-[#94A3B8]">Fade Out</span>
-            <span className="font-mono-tabular text-[#F1F5F9]">{clip.fadeOutDuration.toFixed(1)}s</span>
-          </div>
-          <input
-            type="range"
-            min={0}
-            max={Math.min(3, clip.duration / 2)}
-            step={0.1}
-            value={clip.fadeOutDuration}
-            onChange={(e) =>
-              onUpdateVideoClip(clip.id, { fadeOutDuration: Number(e.target.value) }, false)
-            }
-            onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
-            className="w-full"
-          />
-        </div>
+      {/* In & Out Transitions */}
+      <div className="pt-4 border-t border-[#232B3D] space-y-4">
+        <span className="block text-xs font-semibold text-[#F1F5F9]">Transitions (In &amp; Out)</span>
+
+        {(() => {
+          const inSuppressed = Boolean(chainInfo && !chainInfo.isChainStart);
+          const outSuppressed = Boolean(chainInfo && !chainInfo.isChainEnd);
+          const inType = resolveTransitionType(clip.transitionInType, clip.fadeInDuration);
+          const outType = resolveTransitionType(clip.transitionOutType, clip.fadeOutDuration);
+          const inIsDirectional = inType !== 'none' && inType !== 'fade';
+          const outIsDirectional = outType !== 'none' && outType !== 'fade';
+
+          return (
+            <>
+              {/* Transition In */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs text-[#94A3B8] whitespace-nowrap">Transition In</label>
+                  {inSuppressed ? (
+                    <span className="text-[11px] text-[#3B82F6] font-medium">Camera Glide</span>
+                  ) : (
+                    <select
+                      value={inType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as TransitionType;
+                        onUpdateVideoClip(clip.id, {
+                          transitionInType: nextType,
+                          fadeInDuration:
+                            nextType === 'none'
+                              ? 0
+                              : clip.fadeInDuration > 0
+                              ? clip.fadeInDuration
+                              : 0.6,
+                        });
+                      }}
+                      className="w-36 px-2 py-1 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+                    >
+                      {TRANSITION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {inSuppressed ? (
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Fade in is handled once at Sheet 1 of this chain.
+                  </p>
+                ) : (
+                  inType !== 'none' && (
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span className="text-[#94A3B8]">In Duration</span>
+                          <span className="font-mono-tabular text-[#F1F5F9]">
+                            {clip.fadeInDuration.toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={Math.min(3, clip.duration / 2)}
+                          step={0.1}
+                          value={Math.max(0.1, clip.fadeInDuration)}
+                          onChange={(e) =>
+                            onUpdateVideoClip(
+                              clip.id,
+                              { fadeInDuration: Number(e.target.value) },
+                              false
+                            )
+                          }
+                          onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+                          className="w-full"
+                        />
+                      </div>
+                      {inIsDirectional && (
+                        <label className="flex items-center justify-between text-[11px] text-[#94A3B8] cursor-pointer">
+                          <span>Blend In with Fade</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(clip.transitionInFadeBlend)}
+                            onChange={(e) =>
+                              onUpdateVideoClip(clip.id, {
+                                transitionInFadeBlend: e.target.checked,
+                              })
+                            }
+                            className="w-3.5 h-3.5 accent-[#3B82F6]"
+                          />
+                        </label>
+                      )}
+                    </>
+                  )
+                )}
+              </div>
+
+              {/* Transition Out */}
+              <div className="pt-3 border-t border-[#232B3D]/70 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs text-[#94A3B8] whitespace-nowrap">Transition Out</label>
+                  {outSuppressed ? (
+                    <span className="text-[11px] text-[#3B82F6] font-medium">Held for Chain</span>
+                  ) : (
+                    <select
+                      value={outType}
+                      onChange={(e) => {
+                        const nextType = e.target.value as TransitionType;
+                        onUpdateVideoClip(clip.id, {
+                          transitionOutType: nextType,
+                          fadeOutDuration:
+                            nextType === 'none'
+                              ? 0
+                              : clip.fadeOutDuration > 0
+                              ? clip.fadeOutDuration
+                              : 0.6,
+                        });
+                      }}
+                      className="w-36 px-2 py-1 text-xs bg-[#0B0E14] text-[#F1F5F9] border border-[#232B3D] rounded-md focus:outline-none focus:border-[#3B82F6]"
+                    >
+                      {TRANSITION_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {outSuppressed ? (
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Fade out is handled once at the final sheet ({chainInfo?.length}).
+                  </p>
+                ) : (
+                  outType !== 'none' && (
+                    <>
+                      <div>
+                        <div className="flex items-center justify-between text-[11px] mb-1">
+                          <span className="text-[#94A3B8]">Out Duration</span>
+                          <span className="font-mono-tabular text-[#F1F5F9]">
+                            {clip.fadeOutDuration.toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={Math.min(3, clip.duration / 2)}
+                          step={0.1}
+                          value={Math.max(0.1, clip.fadeOutDuration)}
+                          onChange={(e) =>
+                            onUpdateVideoClip(
+                              clip.id,
+                              { fadeOutDuration: Number(e.target.value) },
+                              false
+                            )
+                          }
+                          onMouseUp={() => onUpdateVideoClip(clip.id, {}, true)}
+                          className="w-full"
+                        />
+                      </div>
+                      {outIsDirectional && (
+                        <label className="flex items-center justify-between text-[11px] text-[#94A3B8] cursor-pointer">
+                          <span>Blend Out with Fade</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(clip.transitionOutFadeBlend)}
+                            onChange={(e) =>
+                              onUpdateVideoClip(clip.id, {
+                                transitionOutFadeBlend: e.target.checked,
+                              })
+                            }
+                            className="w-3.5 h-3.5 accent-[#3B82F6]"
+                          />
+                        </label>
+                      )}
+                    </>
+                  )
+                )}
+              </div>
+            </>
+          );
+        })()}
       </div>
 
       {/* Optional Slide Title Overlay */}

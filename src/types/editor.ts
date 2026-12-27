@@ -58,7 +58,9 @@ export type AnimationType =
   | 'pan-left'
   | 'pan-right'
   | 'pan-up'
-  | 'pan-down';
+  | 'pan-down'
+  | 'ken-burns'
+  | 'breathe';
 
 export const ANIMATION_OPTIONS: { value: AnimationType; label: string }[] = [
   { value: 'none', label: 'None (Static)' },
@@ -68,6 +70,8 @@ export const ANIMATION_OPTIONS: { value: AnimationType; label: string }[] = [
   { value: 'pan-right', label: 'Pan Right' },
   { value: 'pan-up', label: 'Pan Up' },
   { value: 'pan-down', label: 'Pan Down' },
+  { value: 'ken-burns', label: 'Ken Burns Drift' },
+  { value: 'breathe', label: 'Gentle Breathe' },
 ];
 
 export type FitMode = 'contain' | 'cover';
@@ -97,9 +101,41 @@ export interface MediaAsset {
   objectUrl: string;
 }
 
+export type TransitionType =
+  | 'none'
+  | 'fade'
+  | 'slide-left'
+  | 'slide-right'
+  | 'slide-up'
+  | 'slide-down'
+  | 'wipe-left'
+  | 'wipe-right'
+  | 'wipe-up'
+  | 'wipe-down';
+
+export const TRANSITION_OPTIONS: { value: TransitionType; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'fade', label: 'Fade' },
+  { value: 'slide-left', label: 'Slide Left' },
+  { value: 'slide-right', label: 'Slide Right' },
+  { value: 'slide-up', label: 'Slide Up' },
+  { value: 'slide-down', label: 'Slide Down' },
+  { value: 'wipe-left', label: 'Wipe Left' },
+  { value: 'wipe-right', label: 'Wipe Right' },
+  { value: 'wipe-up', label: 'Wipe Up' },
+  { value: 'wipe-down', label: 'Wipe Down' },
+];
+
+export interface VideoTrack {
+  id: string;
+  name: string;
+  hidden: boolean;
+}
+
 export interface VideoClip {
   id: string;
   assetId: string;
+  trackId?: string;
   startTime: number;
   duration: number;
   scale: number;
@@ -110,12 +146,25 @@ export interface VideoClip {
   animationIntensity: number;
   fadeInDuration: number;
   fadeOutDuration: number;
+  transitionInType?: TransitionType;
+  transitionOutType?: TransitionType;
+  transitionInFadeBlend?: boolean;
+  transitionOutFadeBlend?: boolean;
+  chainGroupId?: string;
+  reframeDuration?: number;
   titleOverlay: TitleOverlay;
+}
+
+export interface AudioTrack {
+  id: string;
+  name: string;
+  muted: boolean;
 }
 
 export interface AudioClip {
   id: string;
   assetId: string;
+  trackId?: string;
   startTime: number;
   duration: number;
   trimStart: number;
@@ -130,8 +179,10 @@ export interface ProjectState {
   name: string;
   aspectPreset: AspectRatioPreset;
   backgroundColor: string;
+  videoTracks?: VideoTrack[];
   videoClips: VideoClip[];
   audioClips: AudioClip[];
+  audioTracks?: AudioTrack[];
   updatedAt: number;
 }
 
@@ -165,8 +216,10 @@ export function createInitialProject(): ProjectState {
     name: 'Untitled Presentation',
     aspectPreset: '16:9-1080p',
     backgroundColor: '#0B0E14',
+    videoTracks: [{ id: 'video-1', name: 'Slides 1', hidden: false }],
     videoClips: [],
     audioClips: [],
+    audioTracks: [{ id: 'audio-1', name: 'Audio 1', muted: false }],
     updatedAt: Date.now(),
   };
 }

@@ -105,10 +105,11 @@ export function StagePreview({
       preset.height,
       project,
       imageCache,
-      currentTime
+      currentTime,
+      selectedTrackType === 'video' ? selectedClipId : null
     );
     setActiveTransform(transform);
-  }, [project, imageCache, currentTime, preset.width, preset.height]);
+  }, [project, imageCache, currentTime, preset.width, preset.height, selectedClipId, selectedTrackType]);
 
   const dragStateRef = useRef<{
     mode: 'move' | 'scale';
@@ -148,14 +149,14 @@ export function StagePreview({
         onUpdateVideoClipFrame(
           drag.clipId,
           {
-            offsetX: Math.round(Math.max(-100, Math.min(100, drag.initOffsetX + pctX)) * 10) / 10,
-            offsetY: Math.round(Math.max(-100, Math.min(100, drag.initOffsetY + pctY)) * 10) / 10,
+            offsetX: Math.round(Math.max(-400, Math.min(400, drag.initOffsetX + pctX)) * 10) / 10,
+            offsetY: Math.round(Math.max(-400, Math.min(400, drag.initOffsetY + pctY)) * 10) / 10,
           },
           false
         );
       } else {
         const delta = (dx + dy) / 220;
-        const nextScale = Math.max(0.25, Math.min(2.5, drag.initScale + delta));
+        const nextScale = Math.max(0.25, Math.min(10, drag.initScale + delta));
         onUpdateVideoClipFrame(
           drag.clipId,
           { scale: Math.round(nextScale * 100) / 100 },
