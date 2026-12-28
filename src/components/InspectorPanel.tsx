@@ -7,8 +7,10 @@ import {
   resolveClipChains,
   resolveTransitionType,
 } from '../engine/canvasRenderer';
+import { BubbleInspector } from './BubbleInspector';
 import type {
   AudioClip,
+  BubbleClip,
   MediaAsset,
   ProjectState,
   TitlePosition,
@@ -20,10 +22,11 @@ interface InspectorPanelProps {
   project: ProjectState;
   assets: MediaAsset[];
   selectedClipId: string | null;
-  selectedTrackType: 'video' | 'audio' | null;
+  selectedTrackType: 'video' | 'audio' | 'bubble' | null;
   onUpdateProjectBg: (color: string) => void;
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>, commit?: boolean) => void;
   onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>, commit?: boolean) => void;
+  onUpdateBubbleClip: (clipId: string, patch: Partial<BubbleClip>, commit?: boolean) => void;
   onChainNextView: (clipId: string) => void;
   onLinkToPrevious: (clipId: string) => void;
   onUnlinkFromChain: (clipId: string) => void;
@@ -40,6 +43,7 @@ export function InspectorPanel({
   onUpdateProjectBg,
   onUpdateVideoClip,
   onUpdateAudioClip,
+  onUpdateBubbleClip,
   onChainNextView,
   onLinkToPrevious,
   onUnlinkFromChain,
@@ -54,6 +58,17 @@ export function InspectorPanel({
       ? project.audioClips.find((c) => c.id === selectedClipId) ?? null
       : null;
 
+  const selectedBubble =
+    selectedTrackType === 'bubble'
+      ? (project.bubbleClips ?? []).find((c) => c.id === selectedClipId) ?? null
+      : null;
+
+  if (selectedBubble) {
+    return (
+      <BubbleInspector clip={selectedBubble} onUpdateBubbleClip={onUpdateBubbleClip} />
+    );
+  }
+
   const assetForClip = selectedVideo
     ? assets.find((a) => a.id === selectedVideo.assetId)
     : selectedAudio
@@ -65,7 +80,7 @@ export function InspectorPanel({
       <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto">
         <h2 className="font-display text-sm font-semibold text-[#F1F5F9]">Frame Settings</h2>
         <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
-          Select a slide or audio clip on the timeline to adjust its size, pan/zoom motion, transitions, or slide title.
+          Select a slide, speech bubble, Comic SFX, or audio clip on the timeline to adjust its look, motion, or timing.
         </p>
 
         <div className="mt-6 pt-5 border-t border-[#232B3D]">

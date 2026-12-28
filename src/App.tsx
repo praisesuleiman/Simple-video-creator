@@ -24,11 +24,15 @@ import {
   type PortableProjectBundle,
 } from './engine/storage';
 import {
+  bubbleHasPointer,
+  createDefaultBubbleClip,
   createDefaultTitleOverlay,
   createInitialProject,
   type AspectRatioPreset,
   type AudioClip,
   type AudioTrack,
+  type BubbleClip,
+  type BubbleStyle,
   type MediaAsset,
   type ProjectState,
   type VideoClip,
@@ -41,7 +45,9 @@ export default function App() {
   const [project, setProject] = useState<ProjectState>(() => createInitialProject());
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
-  const [selectedTrackType, setSelectedTrackType] = useState<'video' | 'audio' | null>(null);
+  const [selectedTrackType, setSelectedTrackType] = useState<'video' | 'audio' | 'bubble' | null>(
+    null
+  );
 
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -437,6 +443,56 @@ export default function App() {
     [commitProjectChange]
   );
 
+  const handleAddBubbleClip = useCallback(
+    (style: BubbleStyle) => {
+      setIsPlaying(false);
+      const startAt = Math.max(0, Math.round(currentTime * 100) / 100);
+      const newClip = createDefaultBubbleClip(generateId('bubble'), style, startAt);
+      commitProjectChange((prev) => ({
+        ...prev,
+        bubbleTrackHidden: false,
+        bubbleClips: [...(prev.bubbleClips ?? []), newClip],
+      }));
+      setSelectedTrackType('bubble');
+      setSelectedClipId(newClip.id);
+      if (style === 'sfx') {
+        showToast('Added Comic SFX. Edit the exclamation text or drag to position.');
+      } else if (bubbleHasPointer(style)) {
+        showToast('Drag the bubble body to move it, or drag the amber tip to aim the pointer.');
+      } else {
+        showToast('Added narration box. Edit text and style in the inspector.');
+      }
+    },
+    [commitProjectChange, currentTime, showToast]
+  );
+
+  const handleUpdateBubbleClip = useCallback(
+    (clipId: string, patch: Partial<BubbleClip>, commit = true) => {
+      const hasPatch = Object.keys(patch).length > 0;
+      if (!hasPatch && commit) {
+        setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), projectRef.current]);
+        return;
+      }
+      commitProjectChange(
+        (prev) => ({
+          ...prev,
+          bubbleClips: (prev.bubbleClips ?? []).map((c) =>
+            c.id === clipId ? { ...c, ...patch } : c
+          ),
+        }),
+        commit
+      );
+    },
+    [commitProjectChange]
+  );
+
+  const handleToggleBubbleTrackHidden = useCallback(() => {
+    commitProjectChange((prev) => ({
+      ...prev,
+      bubbleTrackHidden: !prev.bubbleTrackHidden,
+    }));
+  }, [commitProjectChange]);
+
   const handleSplitSelected = useCallback(() => {
     if (!selectedClipId || !selectedTrackType) return;
 
@@ -461,6 +517,29 @@ export default function App() {
         ...prev,
         videoClips: prev.videoClips.flatMap((c) =>
           c.id === clip.id ? [{ ...c, duration: leftDur }, rightClip] : [c]
+        ),
+      }));
+      setSelectedClipId(rightClip.id);
+    } else if (selectedTrackType === 'bubble') {
+      const clip = (projectRef.current.bubbleClips ?? []).find((c) => c.id === selectedClipId);
+      if (!clip) return;
+      if (currentTime <= clip.startTime + 0.2 || currentTime >= clip.startTime + clip.duration - 0.2) {
+        showToast('Move the playhead inside the selected bubble to split it.');
+        return;
+      }
+      const leftDur = Math.round((currentTime - clip.startTime) * 100) / 100;
+      const rightDur = Math.round((clip.duration - leftDur) * 100) / 100;
+      const rightClip: BubbleClip = {
+        ...clip,
+        id: generateId('bubble'),
+        startTime: currentTime,
+        duration: rightDur,
+        animInType: 'none',
+      };
+      commitProjectChange((prev) => ({
+        ...prev,
+        bubbleClips: (prev.bubbleClips ?? []).flatMap((c) =>
+          c.id === clip.id ? [{ ...c, duration: leftDur, animOutType: 'none' }, rightClip] : [c]
         ),
       }));
       setSelectedClipId(rightClip.id);
@@ -508,6 +587,21 @@ export default function App() {
         videoClips: [...prev.videoClips, copy],
       }));
       setSelectedClipId(copy.id);
+    } else if (selectedTrackType === 'bubble') {
+      const clip = (projectRef.current.bubbleClips ?? []).find((c) => c.id === selectedClipId);
+      if (!clip) return;
+      const copy: BubbleClip = {
+        ...clip,
+        id: generateId('bubble'),
+        startTime: Math.round((clip.startTime + clip.duration) * 100) / 100,
+        x: Math.min(92, clip.x + 3),
+        y: Math.min(92, clip.y + 3),
+      };
+      commitProjectChange((prev) => ({
+        ...prev,
+        bubbleClips: [...(prev.bubbleClips ?? []), copy],
+      }));
+      setSelectedClipId(copy.id);
     } else {
       const clip = projectRef.current.audioClips.find((c) => c.id === selectedClipId);
       if (!clip) return;
@@ -532,6 +626,10 @@ export default function App() {
         selectedTrackType === 'video'
           ? prev.videoClips.filter((c) => c.id !== selectedClipId)
           : prev.videoClips,
+      bubbleClips:
+        selectedTrackType === 'bubble'
+          ? (prev.bubbleClips ?? []).filter((c) => c.id !== selectedClipId)
+          : prev.bubbleClips,
       audioClips:
         selectedTrackType === 'audio'
           ? prev.audioClips.filter((c) => c.id !== selectedClipId)
@@ -1079,9 +1177,14 @@ export default function App() {
             setSelectedTrackType('video');
             setSelectedClipId(clipId);
           }}
+          onSelectBubbleClip={(clipId) => {
+            setSelectedTrackType('bubble');
+            setSelectedClipId(clipId);
+          }}
           onUpdateVideoClipFrame={(clipId, patch, commit) =>
             handleUpdateVideoClip(clipId, patch, commit)
           }
+          onUpdateBubbleClip={handleUpdateBubbleClip}
           onLoadSampleDeck={() => void handleLoadSampleDeck()}
           onDropFiles={(files) => void handleImportFiles(files, { track: 'auto' })}
         />
@@ -1096,6 +1199,7 @@ export default function App() {
           }
           onUpdateVideoClip={handleUpdateVideoClip}
           onUpdateAudioClip={handleUpdateAudioClip}
+          onUpdateBubbleClip={handleUpdateBubbleClip}
           onChainNextView={handleChainNextView}
           onLinkToPrevious={handleLinkToPrevious}
           onUnlinkFromChain={handleUnlinkFromChain}
@@ -1115,6 +1219,9 @@ export default function App() {
         }}
         onUpdateVideoClip={handleUpdateVideoClip}
         onUpdateAudioClip={handleUpdateAudioClip}
+        onUpdateBubbleClip={handleUpdateBubbleClip}
+        onAddBubbleClip={handleAddBubbleClip}
+        onToggleBubbleTrackHidden={handleToggleBubbleTrackHidden}
         onDropAssetAtTime={handleDropAssetAtTime}
         onDropFilesOnTrack={(files, track, timeSec, audioTrackId, videoTrackId) =>
           void handleImportFiles(files, { track, startTime: timeSec, audioTrackId, videoTrackId })

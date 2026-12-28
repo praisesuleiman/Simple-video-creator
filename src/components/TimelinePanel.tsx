@@ -7,6 +7,7 @@ import {
   Layers,
   Link2,
   Magnet,
+  MessageSquare,
   Music,
   Plus,
   Scissors,
@@ -14,11 +15,20 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { ANIMATION_OPTIONS, TRANSITION_OPTIONS } from '../types/editor';
-import type { AudioClip, AudioTrack, MediaAsset, ProjectState, VideoClip } from '../types/editor';
+import { ANIMATION_OPTIONS, BUBBLE_STYLE_OPTIONS, TRANSITION_OPTIONS } from '../types/editor';
+import type {
+  AudioClip,
+  AudioTrack,
+  BubbleClip,
+  BubbleStyle,
+  MediaAsset,
+  ProjectState,
+  VideoClip,
+} from '../types/editor';
 import {
   getClipTrackId,
   getTimelineDuration,
@@ -32,11 +42,14 @@ interface TimelinePanelProps {
   assets: MediaAsset[];
   currentTime: number;
   selectedClipId: string | null;
-  selectedTrackType: 'video' | 'audio' | null;
+  selectedTrackType: 'video' | 'audio' | 'bubble' | null;
   onSeek: (timeSec: number) => void;
-  onSelectClip: (track: 'video' | 'audio' | null, clipId: string | null) => void;
+  onSelectClip: (track: 'video' | 'audio' | 'bubble' | null, clipId: string | null) => void;
   onUpdateVideoClip: (clipId: string, patch: Partial<VideoClip>, commit?: boolean) => void;
   onUpdateAudioClip: (clipId: string, patch: Partial<AudioClip>, commit?: boolean) => void;
+  onUpdateBubbleClip: (clipId: string, patch: Partial<BubbleClip>, commit?: boolean) => void;
+  onAddBubbleClip: (style: BubbleStyle) => void;
+  onToggleBubbleTrackHidden: () => void;
   onDropAssetAtTime: (
     assetId: string,
     track: 'video' | 'audio',
@@ -81,6 +94,9 @@ export function TimelinePanel({
   onSelectClip,
   onUpdateVideoClip,
   onUpdateAudioClip,
+  onUpdateBubbleClip,
+  onAddBubbleClip,
+  onToggleBubbleTrackHidden,
   onDropAssetAtTime,
   onDropFilesOnTrack,
   onSplitSelected,
@@ -97,8 +113,26 @@ export function TimelinePanel({
   const [pxPerSec, setPxPerSec] = useState(56);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [dragOverZone, setDragOverZone] = useState<string | null>(null);
+  const [bubblePickerAnchor, setBubblePickerAnchor] = useState<{ x: number; y: number } | null>(
+    null
+  );
   const scrollAreaRef = useRef<HTMLDivElement>(null);
 
+  const openBubblePicker = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (bubblePickerAnchor) {
+      setBubblePickerAnchor(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    setBubblePickerAnchor({
+      x: Math.min(window.innerWidth - 220, Math.max(12, rect.left)),
+      y: Math.max(12, rect.top - 228),
+    });
+  };
+
+  const bubbleClips = project.bubbleClips ?? [];
+  const bubbleTrackHidden = Boolean(project.bubbleTrackHidden);
   const videoTracks = getVideoTracks(project);
   const chainMap = resolveClipChains(project);
 
@@ -125,7 +159,11 @@ export function TimelinePanel({
     return Math.max(0, Math.round((x / pxPerSec) * 20) / 20);
   };
 
-  const snapTime = (candidate: number, ignoreClipId: string, track: 'video' | 'audio'): number => {
+  const snapTime = (
+    candidate: number,
+    ignoreClipId: string,
+    track: 'video' | 'audio' | 'bubble'
+  ): number => {
     if (!snapEnabled) return Math.max(0, Math.round(candidate * 20) / 20);
     const thresholdSec = 10 / pxPerSec;
     const targets: number[] = [0, currentTime];
@@ -133,6 +171,14 @@ export function TimelinePanel({
     if (track === 'video') {
       for (const c of project.videoClips) {
         if (c.id === ignoreClipId) continue;
+        targets.push(c.startTime, c.startTime + c.duration);
+      }
+    } else if (track === 'bubble') {
+      for (const c of bubbleClips) {
+        if (c.id === ignoreClipId) continue;
+        targets.push(c.startTime, c.startTime + c.duration);
+      }
+      for (const c of project.videoClips) {
         targets.push(c.startTime, c.startTime + c.duration);
       }
     } else {
@@ -171,7 +217,7 @@ export function TimelinePanel({
 
   const startClipDrag = (
     e: React.PointerEvent<HTMLDivElement>,
-    track: 'video' | 'audio',
+    track: 'video' | 'audio' | 'bubble',
     clipId: string,
     mode: 'move' | 'trim-left' | 'trim-right',
     initStart: number,
@@ -196,6 +242,8 @@ export function TimelinePanel({
             latestTrackId = (laneEl as HTMLElement).dataset.videoTrackId;
           }
           onUpdateVideoClip(clipId, { startTime: nextStart, trackId: latestTrackId }, false);
+        } else if (track === 'bubble') {
+          onUpdateBubbleClip(clipId, { startTime: nextStart }, false);
         } else {
           const hitEls = document.elementsFromPoint(ev.clientX, ev.clientY);
           const laneEl = hitEls.find((el) => (el as HTMLElement).dataset?.audioTrackId);
@@ -205,20 +253,32 @@ export function TimelinePanel({
           onUpdateAudioClip(clipId, { startTime: nextStart, trackId: latestTrackId }, false);
         }
       } else if (mode === 'trim-right') {
+        const minDur = track === 'bubble' ? 0.3 : 0.5;
         const maxDur = track === 'audio' ? maxAssetDur - initTrimStart : 120;
-        const nextDur = Math.max(0.5, Math.min(maxDur, Math.round((initDuration + dt) * 20) / 20));
+        const nextDur = Math.max(
+          minDur,
+          Math.min(maxDur, Math.round((initDuration + dt) * 20) / 20)
+        );
         if (track === 'video') {
           onUpdateVideoClip(clipId, { duration: nextDur }, false);
+        } else if (track === 'bubble') {
+          onUpdateBubbleClip(clipId, { duration: nextDur }, false);
         } else {
           onUpdateAudioClip(clipId, { duration: nextDur }, false);
         }
       } else {
-        const maxDelta = initDuration - 0.5;
+        const minDur = track === 'bubble' ? 0.3 : 0.5;
+        const maxDelta = initDuration - minDur;
         const clampedDt = Math.max(-initStart, Math.min(maxDelta, dt));
         const nextStart = Math.max(0, Math.round((initStart + clampedDt) * 20) / 20);
-        const nextDur = Math.max(0.5, Math.round((initDuration - (nextStart - initStart)) * 20) / 20);
+        const nextDur = Math.max(
+          minDur,
+          Math.round((initDuration - (nextStart - initStart)) * 20) / 20
+        );
         if (track === 'video') {
           onUpdateVideoClip(clipId, { startTime: nextStart, duration: nextDur }, false);
+        } else if (track === 'bubble') {
+          onUpdateBubbleClip(clipId, { startTime: nextStart, duration: nextDur }, false);
         } else {
           const nextTrim = Math.max(0, initTrimStart + (nextStart - initStart));
           onUpdateAudioClip(
@@ -235,6 +295,8 @@ export function TimelinePanel({
       window.removeEventListener('pointerup', onUp);
       if (track === 'video') {
         onUpdateVideoClip(clipId, {}, true);
+      } else if (track === 'bubble') {
+        onUpdateBubbleClip(clipId, {}, true);
       } else {
         onUpdateAudioClip(clipId, {}, true);
       }
@@ -266,7 +328,7 @@ export function TimelinePanel({
   };
 
   return (
-    <section className="h-[310px] shrink-0 bg-[#121722] border-t border-[#232B3D] flex flex-col select-none">
+    <section className="h-[340px] shrink-0 bg-[#121722] border-t border-[#232B3D] flex flex-col select-none relative">
       {/* Timeline Toolbar */}
       <div className="h-10 px-4 border-b border-[#232B3D] flex items-center justify-between gap-4 shrink-0">
         <div className="flex items-center gap-1.5 overflow-x-auto">
@@ -324,6 +386,16 @@ export function TimelinePanel({
           </button>
 
           <div className="h-4 w-px bg-[#232B3D] mx-1" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={openBubblePicker}
+            title="Add speech bubble, narration box, or Comic SFX at playhead"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-[#F1F5F9] bg-[#1A2130] border border-[#F59E0B]/50 hover:border-[#F59E0B] rounded transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#F59E0B]" />
+            Add Bubble
+          </button>
 
           <button
             type="button"
@@ -422,6 +494,147 @@ export function TimelinePanel({
                   </span>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* Speech Bubbles & Comic SFX Overlay Track */}
+          <div className="h-[62px] flex shrink-0 border-b-2 border-[#232B3D]">
+            <div
+              style={{ width: TRACK_HEADER_WIDTH }}
+              className="sticky left-0 z-20 shrink-0 bg-[#121722] border-r border-[#232B3D] px-2.5 flex items-center justify-between gap-1"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <MessageSquare className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                <span
+                  className={`text-xs font-medium truncate ${
+                    bubbleTrackHidden ? 'text-[#94A3B8]/60 line-through' : 'text-[#F1F5F9]'
+                  }`}
+                >
+                  Bubbles
+                </span>
+              </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={openBubblePicker}
+                  title="Add speech bubble or Comic SFX at playhead"
+                  className="p-1 text-[#F59E0B] hover:bg-[#F59E0B]/15 rounded transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggleBubbleTrackHidden();
+                  }}
+                  title={bubbleTrackHidden ? 'Show speech bubbles' : 'Hide speech bubbles'}
+                  className={`p-1 rounded transition-colors ${
+                    bubbleTrackHidden
+                      ? 'text-amber-400 bg-amber-500/10'
+                      : 'text-[#94A3B8] hover:text-[#F1F5F9]'
+                  }`}
+                >
+                  {bubbleTrackHidden ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            <div
+              style={{ width: timelineWidth }}
+              className={`relative shrink-0 bg-[#17150F]/45 ${
+                bubbleTrackHidden ? 'opacity-45' : ''
+              }`}
+            >
+              {bubbleClips.map((clip) => {
+                const isSelected =
+                  selectedTrackType === 'bubble' && selectedClipId === clip.id;
+                const isSfx = clip.style === 'sfx';
+                const left = clip.startTime * pxPerSec;
+                const width = Math.max(26, clip.duration * pxPerSec);
+                const styleOpt = BUBBLE_STYLE_OPTIONS.find((s) => s.value === clip.style);
+                const snippet = (clip.text || '').replace(/\s+/g, ' ').trim();
+
+                return (
+                  <div
+                    key={clip.id}
+                    style={{ left, width }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectClip('bubble', clip.id);
+                    }}
+                    onPointerDown={(e) =>
+                      startClipDrag(
+                        e,
+                        'bubble',
+                        clip.id,
+                        'move',
+                        clip.startTime,
+                        clip.duration
+                      )
+                    }
+                    className={`absolute top-1.5 bottom-1.5 rounded-md overflow-hidden border cursor-grab active:cursor-grabbing flex flex-col justify-between px-2 py-1 ${
+                      isSelected
+                        ? isSfx
+                          ? 'bg-[#351717] border-red-400 ring-1 ring-red-400 z-10'
+                          : 'bg-[#2B2212] border-[#F59E0B] ring-1 ring-[#F59E0B] z-10'
+                        : isSfx
+                        ? 'bg-[#2A1414] border-red-500/60 hover:border-red-400'
+                        : 'bg-[#211B11] border-[#F59E0B]/50 hover:border-[#F59E0B]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1 pointer-events-none">
+                      <span
+                        className={`inline-flex items-center gap-1 text-[10px] font-semibold truncate ${
+                          isSfx ? 'text-red-300' : 'text-amber-300'
+                        }`}
+                      >
+                        {isSfx && <Zap className="w-2.5 h-2.5 shrink-0" />}
+                        {styleOpt?.shortLabel ?? 'Bubble'}
+                      </span>
+                      <span className="font-mono-tabular text-[10px] text-[#F1F5F9]/80 shrink-0">
+                        {clip.duration.toFixed(1)}s
+                      </span>
+                    </div>
+                    <div className="text-[10px] text-[#F1F5F9]/90 truncate pointer-events-none">
+                      {snippet || '(Empty)'}
+                    </div>
+
+                    <div
+                      onPointerDown={(e) =>
+                        startClipDrag(
+                          e,
+                          'bubble',
+                          clip.id,
+                          'trim-left',
+                          clip.startTime,
+                          clip.duration
+                        )
+                      }
+                      title="Drag to trim start"
+                      className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-[#F59E0B]/60"
+                    />
+                    <div
+                      onPointerDown={(e) =>
+                        startClipDrag(
+                          e,
+                          'bubble',
+                          clip.id,
+                          'trim-right',
+                          clip.startTime,
+                          clip.duration
+                        )
+                      }
+                      title="Drag to resize duration"
+                      className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-[#F59E0B]/60"
+                    />
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -861,6 +1074,47 @@ export function TimelinePanel({
           </div>
         </div>
       </div>
+
+      {/* Floating Quick-Picker Popover for 6 Bubble & Comic SFX Styles */}
+      {bubblePickerAnchor && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setBubblePickerAnchor(null)}
+          />
+          <div
+            style={{ left: bubblePickerAnchor.x, top: bubblePickerAnchor.y }}
+            className="fixed z-50 w-48 rounded-lg bg-[#121722] border border-[#232B3D] shadow-2xl p-1.5 space-y-0.5"
+          >
+            <div className="px-2 py-1 text-[10px] font-medium text-[#94A3B8]">
+              Add at Playhead
+            </div>
+            {BUBBLE_STYLE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  onAddBubbleClip(opt.value);
+                  setBubblePickerAnchor(null);
+                }}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 rounded text-xs font-medium text-[#F1F5F9] hover:bg-[#1A2130] transition-colors text-left"
+              >
+                <span className="inline-flex items-center gap-2">
+                  {opt.value === 'sfx' ? (
+                    <Zap className="w-3.5 h-3.5 text-red-400" />
+                  ) : (
+                    <MessageSquare className="w-3.5 h-3.5 text-[#F59E0B]" />
+                  )}
+                  {opt.label}
+                </span>
+                {opt.value === 'sfx' && (
+                  <span className="text-[10px] text-red-300 font-semibold">!</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
     </section>
   );
 }

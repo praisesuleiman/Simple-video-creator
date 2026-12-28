@@ -1,4 +1,5 @@
 import type { ProjectState, TransitionType, VideoClip, VideoTrack } from '../types/editor';
+import { renderBubbleClips } from './bubbleRenderer';
 
 export interface ActiveSlideTransform {
   clip: VideoClip;
@@ -687,6 +688,8 @@ export function renderFrameAtTime(
     }
   }
 
+  renderBubbleClips(ctx, width, height, project, timeSec);
+
   ctx.restore();
   return preferredTransform ?? topTransform;
 }
@@ -694,6 +697,9 @@ export function renderFrameAtTime(
 export function getTimelineDuration(project: ProjectState): number {
   let maxEnd = 0;
   for (const clip of project.videoClips) {
+    maxEnd = Math.max(maxEnd, clip.startTime + clip.duration);
+  }
+  for (const clip of project.bubbleClips ?? []) {
     maxEnd = Math.max(maxEnd, clip.startTime + clip.duration);
   }
   for (const clip of project.audioClips) {
@@ -705,6 +711,9 @@ export function getTimelineDuration(project: ProjectState): number {
 export function getContentEndTime(project: ProjectState): number {
   let maxEnd = 0;
   for (const clip of project.videoClips) {
+    maxEnd = Math.max(maxEnd, clip.startTime + clip.duration);
+  }
+  for (const clip of project.bubbleClips ?? []) {
     maxEnd = Math.max(maxEnd, clip.startTime + clip.duration);
   }
   for (const clip of project.audioClips) {
