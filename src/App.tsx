@@ -25,15 +25,19 @@ import {
 } from './engine/storage';
 import {
   bubbleHasPointer,
+  createDefaultBlurClip,
   createDefaultBubbleClip,
+  createDefaultParticleClip,
   createDefaultTitleOverlay,
   createInitialProject,
+  isEffectClip,
   type AspectRatioPreset,
   type AudioClip,
   type AudioTrack,
   type BubbleClip,
   type BubbleStyle,
   type MediaAsset,
+  type ParticleType,
   type ProjectState,
   type VideoClip,
   type VideoTrack,
@@ -65,10 +69,14 @@ export default function App() {
   const audioControllerRef = useRef<AudioPlaybackController>(new AudioPlaybackController());
   const projectRef = useRef(project);
   const assetsRef = useRef(assets);
+  const undoStackRef = useRef(undoStack);
+  const redoStackRef = useRef(redoStack);
   const isHydratedRef = useRef(false);
 
   projectRef.current = project;
   assetsRef.current = assets;
+  undoStackRef.current = undoStack;
+  redoStackRef.current = redoStack;
 
   const showToast = useCallback((msg: string) => {
     setNotice(msg);
@@ -133,36 +141,47 @@ export default function App() {
 
   const commitProjectChange = useCallback(
     (updater: (prev: ProjectState) => ProjectState, pushHistory = true) => {
-      setProject((prev) => {
-        const next = { ...updater(prev), updatedAt: Date.now() };
-        if (pushHistory) {
-          setUndoStack((u) => [...u.slice(-(MAX_HISTORY - 1)), prev]);
-          setRedoStack([]);
-        }
-        return next;
-      });
+      const prev = projectRef.current;
+      const next = { ...updater(prev), updatedAt: Date.now() };
+      projectRef.current = next;
+      setProject(next);
+      if (pushHistory) {
+        const nextUndo = [...undoStackRef.current.slice(-(MAX_HISTORY - 1)), prev];
+        undoStackRef.current = nextUndo;
+        redoStackRef.current = [];
+        setUndoStack(nextUndo);
+        setRedoStack([]);
+      }
     },
     []
   );
 
   const handleUndo = useCallback(() => {
-    setUndoStack((u) => {
-      if (u.length === 0) return u;
-      const previous = u[u.length - 1];
-      setRedoStack((r) => [...r, projectRef.current]);
-      setProject(previous);
-      return u.slice(0, -1);
-    });
+    const stack = undoStackRef.current;
+    if (stack.length === 0) return;
+    const previous = stack[stack.length - 1];
+    const nextUndo = stack.slice(0, -1);
+    const nextRedo = [...redoStackRef.current, projectRef.current];
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = nextRedo;
+    projectRef.current = previous;
+    setUndoStack(nextUndo);
+    setRedoStack(nextRedo);
+    setProject(previous);
   }, []);
 
   const handleRedo = useCallback(() => {
-    setRedoStack((r) => {
-      if (r.length === 0) return r;
-      const next = r[r.length - 1];
-      setUndoStack((u) => [...u, projectRef.current]);
-      setProject(next);
-      return r.slice(0, -1);
-    });
+    const stack = redoStackRef.current;
+    if (stack.length === 0) return;
+    const next = stack[stack.length - 1];
+    const nextRedo = stack.slice(0, -1);
+    const nextUndo = [...undoStackRef.current, projectRef.current];
+    undoStackRef.current = nextUndo;
+    redoStackRef.current = nextRedo;
+    projectRef.current = next;
+    setUndoStack(nextUndo);
+    setRedoStack(nextRedo);
+    setProject(next);
   }, []);
 
   const getDefaultVideoTrackId = (): string => {
@@ -493,6 +512,35 @@ export default function App() {
     }));
   }, [commitProjectChange]);
 
+  const handleAddEffectClip = useCallback(
+    (kind: ParticleType | 'blur') => {
+      setIsPlaying(false);
+      const tracks = getVideoTracks(projectRef.current);
+      const topTrackId = tracks[0].id;
+      const startAt = Math.max(0, Math.round(currentTime * 100) / 100);
+      const newClip =
+        kind === 'blur'
+          ? createDefaultBlurClip(generateId('fx'), startAt, topTrackId)
+          : createDefaultParticleClip(generateId('fx'), kind, startAt, topTrackId);
+
+      commitProjectChange((prev) => ({
+        ...prev,
+        videoTracks: getVideoTracks(prev).map((t) =>
+          t.id === topTrackId ? { ...t, hidden: false } : t
+        ),
+        videoClips: [...prev.videoClips, newClip],
+      }));
+      setSelectedTrackType('video');
+      setSelectedClipId(newClip.id);
+      if (kind === 'blur') {
+        showToast('Added Blur clip on top Slides track. Drag between tracks to choose which layers blur.');
+      } else {
+        showToast('Added particle effect clip. Customize density, slant, breeze, and fades in the inspector.');
+      }
+    },
+    [commitProjectChange, currentTime, showToast]
+  );
+
   const handleSplitSelected = useCallback(() => {
     if (!selectedClipId || !selectedTrackType) return;
 
@@ -507,16 +555,28 @@ export default function App() {
       const rightDur = Math.round((clip.duration - leftDur) * 100) / 100;
       const rightClip: VideoClip = {
         ...clip,
-        id: generateId('vclip'),
+        id: generateId(isEffectClip(clip) ? 'fx' : 'vclip'),
         startTime: currentTime,
         duration: rightDur,
+        fadeInDuration: isEffectClip(clip) ? 0 : clip.fadeInDuration,
         reframeDuration: clip.chainGroupId ? 0 : clip.reframeDuration,
+        particleConfig: clip.particleConfig ? { ...clip.particleConfig } : undefined,
+        blurConfig: clip.blurConfig ? { ...clip.blurConfig } : undefined,
         titleOverlay: { ...clip.titleOverlay },
       };
       commitProjectChange((prev) => ({
         ...prev,
         videoClips: prev.videoClips.flatMap((c) =>
-          c.id === clip.id ? [{ ...c, duration: leftDur }, rightClip] : [c]
+          c.id === clip.id
+            ? [
+                {
+                  ...c,
+                  duration: leftDur,
+                  fadeOutDuration: isEffectClip(clip) ? 0 : c.fadeOutDuration,
+                },
+                rightClip,
+              ]
+            : [c]
         ),
       }));
       setSelectedClipId(rightClip.id);
@@ -576,10 +636,12 @@ export default function App() {
       if (!clip) return;
       const copy: VideoClip = {
         ...clip,
-        id: generateId('vclip'),
+        id: generateId(isEffectClip(clip) ? 'fx' : 'vclip'),
         startTime: clip.startTime + clip.duration,
         chainGroupId: undefined,
         reframeDuration: undefined,
+        particleConfig: clip.particleConfig ? { ...clip.particleConfig } : undefined,
+        blurConfig: clip.blurConfig ? { ...clip.blurConfig } : undefined,
         titleOverlay: { ...clip.titleOverlay },
       };
       commitProjectChange((prev) => ({
@@ -647,7 +709,7 @@ export default function App() {
 
         for (const track of tracks) {
           const trackClips = prev.videoClips
-            .filter((c) => getClipTrackId(c, tracks) === track.id)
+            .filter((c) => !isEffectClip(c) && getClipTrackId(c, tracks) === track.id)
             .sort((a, b) => a.startTime - b.startTime);
 
           let cursor = 0;
@@ -1221,6 +1283,7 @@ export default function App() {
         onUpdateAudioClip={handleUpdateAudioClip}
         onUpdateBubbleClip={handleUpdateBubbleClip}
         onAddBubbleClip={handleAddBubbleClip}
+        onAddEffectClip={handleAddEffectClip}
         onToggleBubbleTrackHidden={handleToggleBubbleTrackHidden}
         onDropAssetAtTime={handleDropAssetAtTime}
         onDropFilesOnTrack={(files, track, timeSec, audioTrackId, videoTrackId) =>

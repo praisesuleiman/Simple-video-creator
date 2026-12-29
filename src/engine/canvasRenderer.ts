@@ -1,5 +1,7 @@
+import { isEffectClip } from '../types/editor';
 import type { ProjectState, TransitionType, VideoClip, VideoTrack } from '../types/editor';
 import { renderBubbleClips } from './bubbleRenderer';
+import { renderBlurEffect, renderParticleEffect } from './effectRenderer';
 
 export interface ActiveSlideTransform {
   clip: VideoClip;
@@ -55,7 +57,7 @@ export function resolveClipChains(project: ProjectState): Map<string, ClipChainI
 
   for (const track of tracks) {
     const trackClips = project.videoClips
-      .filter((c) => getClipTrackId(c, tracks) === track.id)
+      .filter((c) => !isEffectClip(c) && getClipTrackId(c, tracks) === track.id)
       .sort((a, b) => a.startTime - b.startTime);
 
     let run: VideoClip[] = [];
@@ -123,10 +125,11 @@ export function findPreviousSameImageClip(
   project: ProjectState,
   targetClip: VideoClip
 ): VideoClip | null {
+  if (isEffectClip(targetClip)) return null;
   const tracks = getVideoTracks(project);
   const trackId = getClipTrackId(targetClip, tracks);
   const sorted = project.videoClips
-    .filter((c) => getClipTrackId(c, tracks) === trackId)
+    .filter((c) => !isEffectClip(c) && getClipTrackId(c, tracks) === trackId)
     .sort((a, b) => a.startTime - b.startTime);
 
   const idx = sorted.findIndex((c) => c.id === targetClip.id);
@@ -631,9 +634,23 @@ export function renderFrameAtTime(
           timeSec >= c.startTime &&
           timeSec <= c.startTime + c.duration
       )
-      .sort((a, b) => a.startTime - b.startTime);
+      .sort((a, b) => {
+        const order = (c: VideoClip) =>
+          c.clipKind === 'particle' ? 2 : c.clipKind === 'blur' ? 1 : 0;
+        const diff = order(a) - order(b);
+        return diff !== 0 ? diff : a.startTime - b.startTime;
+      });
 
     for (const clip of activeClips) {
+      if (clip.clipKind === 'particle') {
+        renderParticleEffect(ctx, width, height, clip, timeSec);
+        continue;
+      }
+      if (clip.clipKind === 'blur') {
+        renderBlurEffect(ctx, width, height, clip, timeSec);
+        continue;
+      }
+
       const img = imageCache.get(clip.assetId);
       if (!img || !img.complete || img.naturalWidth === 0) continue;
 

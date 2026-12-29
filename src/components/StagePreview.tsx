@@ -96,7 +96,11 @@ export function StagePreview({
         h = availH;
         w = h * targetAspect;
       }
-      setStageBox({ width: Math.floor(w), height: Math.floor(h) });
+      const nextW = Math.floor(w);
+      const nextH = Math.floor(h);
+      setStageBox((prev) =>
+        prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+      );
     };
 
     updateSize();
@@ -121,8 +125,35 @@ export function StagePreview({
       currentTime,
       selectedTrackType === 'video' ? selectedClipId : null
     );
-    setActiveTransform(transform);
-  }, [project, imageCache, currentTime, preset.width, preset.height, selectedClipId, selectedTrackType]);
+
+    if (isPlaying) return;
+
+    setActiveTransform((prev) => {
+      if (!prev && !transform) return prev;
+      if (
+        prev &&
+        transform &&
+        prev.clip.id === transform.clip.id &&
+        prev.drawX === transform.drawX &&
+        prev.drawY === transform.drawY &&
+        prev.drawWidth === transform.drawWidth &&
+        prev.drawHeight === transform.drawHeight &&
+        prev.alpha === transform.alpha
+      ) {
+        return prev;
+      }
+      return transform;
+    });
+  }, [
+    project,
+    imageCache,
+    currentTime,
+    isPlaying,
+    preset.width,
+    preset.height,
+    selectedClipId,
+    selectedTrackType,
+  ]);
 
   const dragStateRef = useRef<{
     mode: 'move' | 'scale';

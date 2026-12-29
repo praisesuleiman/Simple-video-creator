@@ -8,6 +8,7 @@ import {
   resolveTransitionType,
 } from '../engine/canvasRenderer';
 import { BubbleInspector } from './BubbleInspector';
+import { BlurInspector, ParticleInspector } from './EffectInspector';
 import type {
   AudioClip,
   BubbleClip,
@@ -69,6 +70,32 @@ export function InspectorPanel({
     );
   }
 
+  if (selectedVideo && selectedVideo.clipKind === 'particle') {
+    const videoTracks = getVideoTracks(project);
+    const activeVideoTrackId = getClipTrackId(selectedVideo, videoTracks);
+    return (
+      <ParticleInspector
+        clip={selectedVideo}
+        videoTracks={videoTracks}
+        activeTrackId={activeVideoTrackId}
+        onUpdateVideoClip={onUpdateVideoClip}
+      />
+    );
+  }
+
+  if (selectedVideo && selectedVideo.clipKind === 'blur') {
+    const videoTracks = getVideoTracks(project);
+    const activeVideoTrackId = getClipTrackId(selectedVideo, videoTracks);
+    return (
+      <BlurInspector
+        clip={selectedVideo}
+        videoTracks={videoTracks}
+        activeTrackId={activeVideoTrackId}
+        onUpdateVideoClip={onUpdateVideoClip}
+      />
+    );
+  }
+
   const assetForClip = selectedVideo
     ? assets.find((a) => a.id === selectedVideo.assetId)
     : selectedAudio
@@ -80,7 +107,7 @@ export function InspectorPanel({
       <aside className="w-[320px] shrink-0 bg-[#121722] border-l border-[#232B3D] p-5 overflow-y-auto">
         <h2 className="font-display text-sm font-semibold text-[#F1F5F9]">Frame Settings</h2>
         <p className="mt-1 text-xs text-[#94A3B8] leading-relaxed">
-          Select a slide, speech bubble, Comic SFX, or audio clip on the timeline to adjust its look, motion, or timing.
+          Select a slide, particle or blur effect, speech bubble, Comic SFX, or audio clip on the timeline to adjust its look, motion, or timing.
         </p>
 
         <div className="mt-6 pt-5 border-t border-[#232B3D]">

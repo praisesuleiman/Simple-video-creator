@@ -132,10 +132,114 @@ export interface VideoTrack {
   hidden: boolean;
 }
 
+export type VideoClipKind = 'image' | 'particle' | 'blur';
+
+export type ParticleType =
+  | 'rain'
+  | 'cherry-blossom'
+  | 'snow'
+  | 'smoke'
+  | 'ash'
+  | 'smoke-and-ash';
+
+export interface ParticleConfig {
+  type: ParticleType;
+  /** 10..100 */
+  density: number;
+  /** 0.2..3.0 */
+  speed: number;
+  /** -55..55 degrees along fall or rise direction */
+  slantAngle: number;
+  /** 0..100 horizontal drift, flutter, and turbulence */
+  breeze: number;
+  /** 0.4..2.5 scale multiplier */
+  size: number;
+  /** 0.1..1.0 */
+  opacity: number;
+  /** Optional hex override; empty string uses natural palette */
+  colorTint?: string;
+  /** Deterministic layout seed */
+  seed: number;
+}
+
+export type BlurMode = 'full' | 'vignette' | 'band';
+
+export interface BlurConfig {
+  mode: BlurMode;
+  /** 1..60 px relative to 1080p baseline */
+  strength: number;
+  /** 0.1..1.0 */
+  opacity: number;
+  /** 15..80 % sharp center size for vignette / band modes */
+  focusSize: number;
+  /** Optional flashback/dream color wash */
+  tintColor?: string;
+  /** 0..0.65 */
+  tintOpacity?: number;
+}
+
+export interface ParticleOption {
+  value: ParticleType;
+  label: string;
+  shortLabel: string;
+  direction: 'down' | 'up';
+}
+
+export const PARTICLE_OPTIONS: ParticleOption[] = [
+  { value: 'rain', label: 'Rain', shortLabel: 'Rain', direction: 'down' },
+  { value: 'cherry-blossom', label: 'Cherry Blossoms', shortLabel: 'Blossoms', direction: 'down' },
+  { value: 'snow', label: 'Snow', shortLabel: 'Snow', direction: 'down' },
+  { value: 'smoke', label: 'Smoke', shortLabel: 'Smoke', direction: 'up' },
+  { value: 'ash', label: 'Ash', shortLabel: 'Ash', direction: 'up' },
+  { value: 'smoke-and-ash', label: 'Smoke & Ash', shortLabel: 'Smoke & Ash', direction: 'up' },
+];
+
+export const BLUR_MODE_OPTIONS: { value: BlurMode; label: string; shortLabel: string }[] = [
+  { value: 'full', label: 'Full Frame', shortLabel: 'Full' },
+  { value: 'vignette', label: 'Edge Focus', shortLabel: 'Edge' },
+  { value: 'band', label: 'Band Focus', shortLabel: 'Band' },
+];
+
+export interface ParticleIntensityPreset {
+  id: 'light' | 'medium' | 'heavy';
+  label: string;
+  density: number;
+  speed: number;
+  size: number;
+  opacity: number;
+  breeze: number;
+}
+
+export const PARTICLE_INTENSITY_PRESETS: ParticleIntensityPreset[] = [
+  { id: 'light', label: 'Light', density: 30, speed: 0.75, size: 0.85, opacity: 0.55, breeze: 25 },
+  { id: 'medium', label: 'Medium', density: 60, speed: 1.0, size: 1.0, opacity: 0.78, breeze: 48 },
+  { id: 'heavy', label: 'Heavy', density: 95, speed: 1.45, size: 1.25, opacity: 0.95, breeze: 72 },
+];
+
+export interface BlurPreset {
+  id: string;
+  label: string;
+  mode: BlurMode;
+  strength: number;
+  opacity: number;
+  focusSize: number;
+  tintColor?: string;
+  tintOpacity?: number;
+}
+
+export const BLUR_PRESETS: BlurPreset[] = [
+  { id: 'soft', label: 'Soft Focus', mode: 'full', strength: 10, opacity: 0.9, focusSize: 45, tintColor: '', tintOpacity: 0 },
+  { id: 'heavy', label: 'Heavy Blur', mode: 'full', strength: 30, opacity: 1, focusSize: 40, tintColor: '', tintOpacity: 0 },
+  { id: 'dreamy', label: 'Dreamy Edge', mode: 'vignette', strength: 20, opacity: 0.95, focusSize: 42, tintColor: '#E0F2FE', tintOpacity: 0.12 },
+];
+
 export interface VideoClip {
   id: string;
   assetId: string;
   trackId?: string;
+  clipKind?: VideoClipKind;
+  particleConfig?: ParticleConfig;
+  blurConfig?: BlurConfig;
   startTime: number;
   duration: number;
   scale: number;
@@ -153,6 +257,10 @@ export interface VideoClip {
   chainGroupId?: string;
   reframeDuration?: number;
   titleOverlay: TitleOverlay;
+}
+
+export function isEffectClip(clip: VideoClip): boolean {
+  return clip.clipKind === 'particle' || clip.clipKind === 'blur';
 }
 
 export interface AudioTrack {
@@ -533,6 +641,92 @@ export function createDefaultBubbleClip(
     animInDuration: 0.28,
     animOutType: 'fade',
     animOutDuration: 0.25,
+  };
+}
+
+export function createDefaultParticleConfig(
+  type: ParticleType,
+  seed = 101
+): ParticleConfig {
+  switch (type) {
+    case 'rain':
+      return { type, density: 70, speed: 1.8, slantAngle: 18, breeze: 15, size: 1.0, opacity: 0.72, colorTint: '', seed };
+    case 'cherry-blossom':
+      return { type, density: 45, speed: 0.85, slantAngle: 24, breeze: 68, size: 1.15, opacity: 0.92, colorTint: '', seed };
+    case 'snow':
+      return { type, density: 65, speed: 0.7, slantAngle: 16, breeze: 48, size: 1.0, opacity: 0.88, colorTint: '', seed };
+    case 'smoke':
+      return { type, density: 42, speed: 0.75, slantAngle: 20, breeze: 58, size: 1.25, opacity: 0.56, colorTint: '', seed };
+    case 'ash':
+      return { type, density: 55, speed: 0.95, slantAngle: 22, breeze: 65, size: 1.0, opacity: 0.85, colorTint: '', seed };
+    case 'smoke-and-ash':
+      return { type, density: 60, speed: 0.85, slantAngle: 22, breeze: 62, size: 1.1, opacity: 0.78, colorTint: '', seed };
+  }
+}
+
+export function createDefaultParticleClip(
+  id: string,
+  type: ParticleType,
+  startTime: number,
+  trackId: string
+): VideoClip {
+  return {
+    id,
+    assetId: `__fx_${type}`,
+    trackId,
+    clipKind: 'particle',
+    particleConfig: createDefaultParticleConfig(type, Math.floor(Math.random() * 99999) + 1),
+    startTime: Math.max(0, Math.round(startTime * 100) / 100),
+    duration: 6,
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    fitMode: 'cover',
+    animationType: 'none',
+    animationIntensity: 0.4,
+    fadeInDuration: 0.6,
+    fadeOutDuration: 0.6,
+    transitionInType: 'fade',
+    transitionOutType: 'fade',
+    transitionInFadeBlend: false,
+    transitionOutFadeBlend: false,
+    titleOverlay: createDefaultTitleOverlay(),
+  };
+}
+
+export function createDefaultBlurClip(
+  id: string,
+  startTime: number,
+  trackId: string
+): VideoClip {
+  return {
+    id,
+    assetId: '__fx_blur',
+    trackId,
+    clipKind: 'blur',
+    blurConfig: {
+      mode: 'full',
+      strength: 14,
+      opacity: 1,
+      focusSize: 42,
+      tintColor: '',
+      tintOpacity: 0,
+    },
+    startTime: Math.max(0, Math.round(startTime * 100) / 100),
+    duration: 4,
+    scale: 1,
+    offsetX: 0,
+    offsetY: 0,
+    fitMode: 'cover',
+    animationType: 'none',
+    animationIntensity: 0.4,
+    fadeInDuration: 0.5,
+    fadeOutDuration: 0.5,
+    transitionInType: 'fade',
+    transitionOutType: 'fade',
+    transitionInFadeBlend: false,
+    transitionOutFadeBlend: false,
+    titleOverlay: createDefaultTitleOverlay(),
   };
 }
 
