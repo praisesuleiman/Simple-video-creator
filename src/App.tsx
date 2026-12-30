@@ -5,6 +5,7 @@ import { StagePreview } from './components/StagePreview';
 import { InspectorPanel } from './components/InspectorPanel';
 import { TimelinePanel } from './components/TimelinePanel';
 import { ExportModal } from './components/ExportModal';
+import { AiGuideModal } from './components/AiGuideModal';
 import { AudioPlaybackController } from './engine/audioEngine';
 import {
   findPreviousSameImageClip,
@@ -57,6 +58,7 @@ export default function App() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showAiGuideModal, setShowAiGuideModal] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
   const [saveStatusText, setSaveStatusText] = useState('Saved locally');
   const [notice, setNotice] = useState<string | null>(null);
@@ -1207,6 +1209,7 @@ export default function App() {
         onUndo={handleUndo}
         onRedo={handleRedo}
         onSaveProjectFile={() => void handleSaveProjectFile()}
+        onOpenAiGuide={() => setShowAiGuideModal(true)}
         onOpenProjectFile={(file) => void handleOpenProjectFile(file)}
         onResetWorkspace={() => setShowResetConfirm(true)}
         onOpenExport={() => {
@@ -1307,6 +1310,15 @@ export default function App() {
           assets={assets}
           imageCache={imageCacheRef.current}
           onClose={() => setShowExportModal(false)}
+        />
+      )}
+
+      {showAiGuideModal && (
+        <AiGuideModal
+          project={project}
+          assets={assets}
+          onClose={() => setShowAiGuideModal(false)}
+          onDownloaded={(filename) => showToast(`Downloaded ${filename}.`)}
         />
       )}
 

@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import {
+  BookOpen,
   Download,
   FolderOpen,
   Redo2,
@@ -22,6 +23,7 @@ interface TopBarProps {
   onUndo: () => void;
   onRedo: () => void;
   onSaveProjectFile: () => void;
+  onOpenAiGuide: () => void;
   onOpenProjectFile: (file: File) => void;
   onResetWorkspace: () => void;
   onOpenExport: () => void;
@@ -38,6 +40,7 @@ export function TopBar({
   onUndo,
   onRedo,
   onSaveProjectFile,
+  onOpenAiGuide,
   onOpenProjectFile,
   onResetWorkspace,
   onOpenExport,
@@ -111,6 +114,16 @@ export function TopBar({
         >
           <Save className="w-3.5 h-3.5" />
           Save Project
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAiGuide}
+          title="Download or copy Markdown instructions teaching AI chats how to edit .slidereel files"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-[#94A3B8] hover:text-[#F1F5F9] hover:bg-[#1A2130] rounded-md transition-colors whitespace-nowrap shrink-0"
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          AI Guide
         </button>
 
         <button
